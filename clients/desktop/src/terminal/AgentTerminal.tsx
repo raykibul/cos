@@ -11,7 +11,8 @@ import { darkTheme, lightTheme, terminalFont, terminalFontSize } from "./theme";
 /**
  * An agent's live terminal, or a shell's (`kind="shell"`, with the shell's id
  * as `agentId`). It takes keys and focus like a terminal app: typing goes to
- * Claude or the shell, Cmd-C copies, Cmd-V pastes. The emulator is rebuilt
+ * Claude or the shell, Cmd-C copies, Cmd-V pastes, and what the program
+ * itself copies (OSC 52) reaches this Mac's clipboard. The emulator is rebuilt
  * with a fresh snapshot when the colour scheme changes.
  */
 export function AgentTerminal({
@@ -70,6 +71,9 @@ export function AgentTerminal({
           resize: (size) => created.resize(size.cols, size.rows),
         };
         data = created.onData((text) => session.send(text));
+        // What Claude or the shell copies lands on this Mac's clipboard,
+        // wherever the agent runs.
+        session.onCopy = (text) => void cos.bridge.copyText(text).catch(() => undefined);
         const report = () => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => {
@@ -93,12 +97,13 @@ export function AgentTerminal({
       cancelAnimationFrame(frame);
       session.stop();
       session.sink = null;
+      session.onCopy = null;
       observer?.disconnect();
       data?.dispose();
       engine?.dispose();
       engineRef.current = null;
     };
-  }, [session, scheme, autoFocus]);
+  }, [session, scheme, autoFocus, cos]);
 
   // A resume: the old stream ended with the process, so open a new one.
   const wasAlive = useRef(alive);

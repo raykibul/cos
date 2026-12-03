@@ -6,6 +6,7 @@
 import { fromBase64 } from "../api/client";
 import { CosError } from "../api/errors";
 import type { TerminalMessage } from "../bridge/types";
+import { ClipboardScanner } from "./osc52";
 
 export interface TerminalSize {
   rows: number;
@@ -57,6 +58,11 @@ export class TerminalSession {
   /** How many snapshots arrived: 1 after the first connect, more after reconnects. */
   snapshots = 0;
   sink: TerminalSink | null = null;
+  /**
+   * Text the program in the terminal copied (OSC 52), for this machine's
+   * clipboard. Only live output counts: a snapshot is the screen, redrawn.
+   */
+  onCopy: ((text: string) => void) | null = null;
 
   private streamId: number | null = null;
   private generation = 0;
@@ -66,6 +72,7 @@ export class TerminalSession {
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly encoder = new TextEncoder();
+  private clipboard = new ClipboardScanner();
 
   constructor(
     readonly agentId: number,
@@ -130,6 +137,7 @@ export class TerminalSession {
         const size = { rows: message.rows, cols: message.cols };
         this.ptySize = size;
         this.snapshots += 1;
+        this.clipboard = new ClipboardScanner();
         this.sink?.reset(size);
         this.sink?.write(fromBase64(message.data));
         this.setPhase({ kind: "live" });
@@ -137,9 +145,12 @@ export class TerminalSession {
         this.scheduleResize();
         break;
       }
-      case "output":
-        this.sink?.write(fromBase64(message.data));
+      case "output": {
+        const bytes = fromBase64(message.data);
+        this.sink?.write(bytes);
+        for (const text of this.clipboard.push(bytes)) this.onCopy?.(text);
         break;
+      }
       case "resize": {
         const size = { rows: message.rows, cols: message.cols };
         if (sameSize(size, this.ptySize)) return;

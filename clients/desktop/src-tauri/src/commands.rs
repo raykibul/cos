@@ -487,6 +487,43 @@ pub(crate) fn open_url(url: String) -> CommandResult<()> {
     run(Command::new("/usr/bin/open").arg(url.as_str()))
 }
 
+/// The most text `copy_text` takes: what the UI keeps of one OSC 52, decoded.
+const MAX_COPY_BYTES: usize = 1024 * 1024;
+
+/// Puts `text` on the clipboard. The UI calls it for what a program in a
+/// terminal copied (OSC 52): that arrives with no click, when the webview
+/// refuses to write the clipboard itself.
+#[tauri::command]
+pub(crate) fn copy_text(text: String) -> CommandResult<()> {
+    use std::io::Write as _;
+
+    if text.len() > MAX_COPY_BYTES {
+        return Err(BridgeError::bad_request(format!(
+            "{} bytes is too much to copy",
+            text.len()
+        )));
+    }
+    let mut pbcopy = Command::new("/usr/bin/pbcopy")
+        // pbcopy reads its input in the locale's encoding.
+        .env("LC_CTYPE", "UTF-8")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(io)?;
+    let written = pbcopy
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut stdin| stdin.write_all(text.as_bytes()));
+    let status = pbcopy.wait().map_err(io)?;
+    written.map_err(io)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(BridgeError::io(format!("pbcopy failed: {status}")))
+    }
+}
+
 /// Opens a terminal window in the folder `path`: Ghostty if it's installed,
 /// else Terminal.
 #[tauri::command]
@@ -569,6 +606,12 @@ mod tests {
     #[test]
     fn open_url_wants_a_web_or_mail_link() {
         let error = open_url("file:///etc/hosts".into()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn copy_text_refuses_too_much() {
+        let error = copy_text("x".repeat(MAX_COPY_BYTES + 1)).unwrap_err();
         assert_eq!(error.kind, ErrorKind::BadRequest);
     }
 

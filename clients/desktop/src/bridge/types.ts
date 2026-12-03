@@ -166,6 +166,8 @@ export interface Bridge {
   openInTerminal(path: string): Promise<void>;
   /** Opens a web (http, https) or mail link in the default browser or mail app. */
   openUrl(url: string): Promise<void>;
+  /** Puts text on this Mac's clipboard, with no click needed (a terminal's OSC 52). */
+  copyText(text: string): Promise<void>;
   /** The ports forwarded from the host in use. */
   forwardsList(): Promise<ForwardList>;
   /**

@@ -101,6 +101,10 @@ export class TauriBridge implements Bridge {
     return invoke("open_url", { url });
   }
 
+  copyText(text: string): Promise<void> {
+    return invoke("copy_text", { text });
+  }
+
   forwardsList(): Promise<ForwardList> {
     return invoke<ForwardList>("forwards_list");
   }
