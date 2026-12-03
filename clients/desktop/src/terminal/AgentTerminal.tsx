@@ -48,11 +48,15 @@ export function AgentTerminal({
     let observer: ResizeObserver | null = null;
     let data: { dispose(): void } | null = null;
     let frame = 0;
+    // Every copy lands on this Mac's clipboard, wherever the agent runs:
+    // a selection, and what Claude or the shell itself copies (OSC 52).
+    const copy = (text: string) => void cos.bridge.copyText(text).catch(() => undefined);
 
     createEngine({
       theme: scheme === "dark" ? darkTheme : lightTheme,
       fontFamily: terminalFont,
       fontSize: terminalFontSize,
+      copy,
     }).then(
       (created) => {
         if (disposed) {
@@ -71,9 +75,7 @@ export function AgentTerminal({
           resize: (size) => created.resize(size.cols, size.rows),
         };
         data = created.onData((text) => session.send(text));
-        // What Claude or the shell copies lands on this Mac's clipboard,
-        // wherever the agent runs.
-        session.onCopy = (text) => void cos.bridge.copyText(text).catch(() => undefined);
+        session.onCopy = copy;
         const report = () => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => {

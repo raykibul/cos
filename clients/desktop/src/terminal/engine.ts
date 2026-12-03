@@ -2,12 +2,13 @@
 // engine in WebAssembly with an xterm.js-like API. Swapping to @xterm/xterm
 // means rewriting this file only; everything else uses `TerminalEngine`.
 
-import { FitAddon, Ghostty, Terminal } from "ghostty-web";
+import { FitAddon, Ghostty, type ILinkProvider, Terminal, UrlRegexProvider } from "ghostty-web";
 // Emitted into dist/assets as its own file, so it loads from Tauri's custom
 // protocol like any other asset.
 import wasmUrl from "ghostty-web/ghostty-vt.wasm?url";
 import type { TerminalTheme } from "./theme";
 import { type WheelState, wheelData } from "./wheel";
+import { type Grid, linksOnRow, selectionText } from "./wrap";
 
 export interface Disposable {
   dispose(): void;
@@ -32,6 +33,8 @@ export interface EngineOptions {
   theme: TerminalTheme;
   fontFamily: string;
   fontSize: number;
+  /** Puts text on the clipboard. Without it, the browser's clipboard. */
+  copy?: (text: string) => void;
 }
 
 let compiled: Promise<WebAssembly.Module> | null = null;
@@ -97,6 +100,19 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+/**
+ * The parts of ghostty-web 0.4.0 that its types keep private. Each is used
+ * only when it's there, so another version falls back to what it does itself.
+ */
+interface Internals {
+  selectionManager?: {
+    selectionStart?: { col: number; absoluteRow: number } | null;
+    selectionEnd?: { col: number; absoluteRow: number } | null;
+    copyToClipboard?: (text: string) => Promise<void>;
+  };
+  linkDetector?: { providers?: ILinkProvider[] };
+}
+
 class GhosttyEngine implements TerminalEngine {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
@@ -104,8 +120,10 @@ class GhosttyEngine implements TerminalEngine {
   private readonly cleanups: (() => void)[] = [];
   /** onData listeners, so input made here (the wheel) reaches them too. */
   private readonly listeners = new Set<(data: string) => void>();
+  private readonly copy: (text: string) => void;
 
   constructor(ghostty: Ghostty, options: EngineOptions) {
+    this.copy = options.copy ?? ((text) => void copyText(text));
     this.term = new Terminal({
       ghostty,
       fontFamily: options.fontFamily,
@@ -130,7 +148,7 @@ class GhosttyEngine implements TerminalEngine {
       if (!command || event.altKey) return false;
       const key = event.key.toLowerCase();
       if (key === "c") {
-        if (this.term.hasSelection()) void copyText(this.term.getSelection());
+        this.copySelection();
         return true;
       }
       if (key === "a") {
@@ -140,6 +158,52 @@ class GhosttyEngine implements TerminalEngine {
       // Cmd-V: let the browser fire its paste event, handled below.
       return false;
     });
+    // The Edit menu's Copy arrives as a copy event, not as a key.
+    const onCopy = (event: ClipboardEvent) => {
+      if (!this.term.hasSelection()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      event.clipboardData?.setData("text/plain", this.selection());
+      this.copySelection();
+    };
+    parent.addEventListener("copy", onCopy, { capture: true });
+    this.cleanups.push(() => parent.removeEventListener("copy", onCopy, { capture: true }));
+    // Selecting with the mouse copies too. ghostty-web would copy its own
+    // text, with a line break at every row of a wrapped line.
+    const internals = this.term as unknown as Internals;
+    if (internals.selectionManager?.copyToClipboard) {
+      internals.selectionManager.copyToClipboard = () => {
+        this.copySelection();
+        return Promise.resolve();
+      };
+    }
+    // Links: a URL is one link over all the rows it wraps to, in place of
+    // ghostty-web's row-at-a-time detection.
+    const detector = internals.linkDetector;
+    if (Array.isArray(detector?.providers)) {
+      detector.providers = detector.providers.filter((p) => !(p instanceof UrlRegexProvider));
+    }
+    this.term.registerLinkProvider({
+      provideLinks: (y, callback) => {
+        const grid = this.grid();
+        const links = grid ? linksOnRow(grid, y) : [];
+        callback(
+          links.length === 0
+            ? undefined
+            : links.map((link) => ({
+                text: link.text,
+                range: { start: link.start, end: link.end },
+                // links.ts sends it to the default browser.
+                activate: (event: MouseEvent) => {
+                  if (event.metaKey || event.ctrlKey) {
+                    window.open(link.text, "_blank", "noopener,noreferrer");
+                  }
+                },
+              })),
+        );
+      },
+    });
+
     // Pastes go through `paste()`, which brackets them when the app turned
     // bracketed paste on. Caught before ghostty-web's own listeners so a
     // paste is sent once.
@@ -179,6 +243,57 @@ class GhosttyEngine implements TerminalEngine {
       if (data) for (const listener of this.listeners) listener(data);
       return true;
     });
+  }
+
+  /** The rows as wrap.ts reads them: the scrollback, then the screen. */
+  private grid(): Grid | null {
+    const wasm = this.term.wasmTerm;
+    if (!wasm) return null;
+    const scrollback = wasm.getScrollbackLength();
+    return {
+      rows: scrollback + this.term.rows,
+      screenStart: scrollback,
+      cells: (y) => {
+        const back = y < scrollback;
+        const line = back ? wasm.getScrollbackLine(y) : wasm.getLine(y - scrollback);
+        if (!line) return null;
+        return line.map((cell, x) => {
+          if (cell.codepoint === 0) return x > 0 && line[x - 1]?.width === 2 ? "" : " ";
+          if (cell.codepoint < 32) return " ";
+          if (cell.grapheme_len === 0) return String.fromCodePoint(cell.codepoint);
+          return back
+            ? wasm.getScrollbackGraphemeString(y, x)
+            : wasm.getGraphemeString(y - scrollback, x);
+        });
+      },
+      continues: (y) => y >= scrollback && wasm.isRowWrapped(y - scrollback),
+    };
+  }
+
+  /** The selected text, a wrapped line as one line. */
+  private selection(): string {
+    const manager = (this.term as unknown as Internals).selectionManager;
+    const grid = this.grid();
+    let from = manager?.selectionStart;
+    let to = manager?.selectionEnd;
+    if (!grid || !from || !to) return this.term.getSelection();
+    if (
+      from.absoluteRow > to.absoluteRow ||
+      (from.absoluteRow === to.absoluteRow && from.col > to.col)
+    ) {
+      [from, to] = [to, from];
+    }
+    return selectionText(
+      grid,
+      { x: from.col, y: from.absoluteRow },
+      { x: to.col, y: to.absoluteRow },
+    );
+  }
+
+  private copySelection(): void {
+    if (!this.term.hasSelection()) return;
+    const text = this.selection();
+    if (text) this.copy(text);
   }
 
   write(bytes: Uint8Array): void {
