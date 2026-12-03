@@ -48,7 +48,7 @@ jev ([judge.md](judge.md)) runs in shadow mode: it judges every request, in proj
 - **Global installs are never delegated**; installs into the worktree are chief (install). `brew` is never delegated: it changes your Mac, not the worktree. Plain `pip install` asks you because cos can't tell whether a virtualenv is active; `.venv/bin/pip` counts as the worktree.
 - **Reads outside the worktree are never delegated**, like writes, even `~/.cargo/registry`. Fewer surprises; agents can usually find the same thing inside the worktree.
 - **Arbitrary code in the worktree is chief tier.** `python -c`, `npm run x`, `make` and scripts can do anything their code says. Rust can't see inside the script. This is the main trust gap.
-- **cos's own MCP tools** (`mcp__cos__*`) are pre-approved for the Chief of Staff with `--allowedTools`, so they never reach the policy. For anyone else they ask you, as do other MCP tools.
+- **cos's own MCP tools** (`mcp__cos__*`) are pre-approved for the Chief of Staff with `--allowedTools`, so they never reach the policy. The exception is `mcp__cos__workspace_discard`, which deletes a workspace's uncommitted changes: it has no allow rule and always asks you. For anyone else cos's tools ask you, as do other MCP tools.
 - **The scope** globs are `*`, `?`, `**`, `[` literal, anchored at the worktree root, and a folder pattern covers everything in it. The daemon passes no scope, so the whole worktree is in it.
 
 ## Bash

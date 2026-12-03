@@ -12,6 +12,8 @@ use crate::verdict::{Needs, Verdict};
 
 /// Prefix of the tools cos's own MCP server gives the chief.
 const COS_TOOL_PREFIX: &str = "mcp__cos__";
+/// The chief's one tool that isn't allowed ahead of time: you answer each call.
+const COS_DISCARD_TOOL: &str = "mcp__cos__workspace_discard";
 
 /// Classifies `request`, taking paths at face value (no symlinks followed).
 pub fn classify(request: &ApprovalRequest) -> Verdict {
@@ -46,6 +48,7 @@ pub fn classify_with(request: &ApprovalRequest, probe: &dyn PathProbe) -> Verdic
         "Task" | "Agent" | "TodoWrite" | "TodoRead" | "BashOutput" | "KillShell" | "KillBash"
         | "TaskOutput" | "TaskStop" => Verdict::allowed("manages the agent's own work and touches no files"),
         "ExitPlanMode" | "AskUserQuestion" => Verdict::ask("asks for your input"),
+        COS_DISCARD_TOOL => Verdict::ask("deletes a workspace's folder with its uncommitted changes"),
         tool if tool.starts_with(COS_TOOL_PREFIX) => {
             if request.role == Role::Chief {
                 Verdict::allowed("one of the chief's own cos tools")

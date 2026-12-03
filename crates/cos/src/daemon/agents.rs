@@ -644,6 +644,15 @@ impl AgentManager {
     /// Removes a workspace, refusing while any of its agents runs. Its
     /// exited agents are forgotten with it.
     pub(crate) async fn remove_workspace(&self, id: i64) -> Result<(), AgentError> {
+        self.remove_workspace_with(id, false).await
+    }
+
+    /// The same, deleting the folder's uncommitted changes with it.
+    pub(crate) async fn discard_workspace(&self, id: i64) -> Result<(), AgentError> {
+        self.remove_workspace_with(id, true).await
+    }
+
+    async fn remove_workspace_with(&self, id: i64, discard: bool) -> Result<(), AgentError> {
         let agents = self.inner.agents.list(Some(id), None)?;
         if let Some(agent) = agents.iter().find(|agent| agent.state.is_running()) {
             return Err(AgentError::Conflict(format!(
@@ -651,7 +660,11 @@ impl AgentManager {
                 agent.id, agent.title
             )));
         }
-        self.inner.projects.remove_workspace(id).await?;
+        if discard {
+            self.inner.projects.discard_workspace(id).await?;
+        } else {
+            self.inner.projects.remove_workspace(id).await?;
+        }
         let mut live = self.inner.live();
         for agent in agents {
             live.terminals.remove(&agent.id);

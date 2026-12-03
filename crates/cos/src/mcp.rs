@@ -98,6 +98,10 @@ impl ServerHandler for Bridge {
     }
 }
 
+/// The tools the chief isn't allowed ahead of time: each call asks the user,
+/// like any permission request.
+pub(crate) const ASK_TOOLS: [&str; 1] = ["workspace_discard"];
+
 /// The Chief of Staff's tools. The descriptions are its manual.
 pub(crate) fn tools() -> Vec<Tool> {
     let base = json!({"type": "string", "enum": ["origin", "head"], "description": "What it starts from: \"origin\" (the freshly fetched base branch) or \"head\" (the main checkout's HEAD, with unpushed commits). Defaults to origin when the project has one."});
@@ -212,9 +216,21 @@ pub(crate) fn tools() -> Vec<Tool> {
             "workspace_remove",
             "Remove a workspace: its folder (the git worktree) is deleted and the sessions in it are forgotten. Its \
              branch is kept, so no commit is lost. Refused while an agent runs in it (stop it first), and refused if \
-             the folder has uncommitted changes: have them committed, or tell the user, since you can't discard \
-             them. For workspaces whose work is merged or abandoned; ask the user before removing one you didn't \
-             create.",
+             the folder has uncommitted changes: have them committed, or use workspace_discard if they should go. \
+             For workspaces whose work is merged or abandoned; ask the user before removing one you didn't create.",
+            json!({
+                "type": "object",
+                "properties": {"workspace_id": {"type": "integer"}},
+                "required": ["workspace_id"],
+                "additionalProperties": false
+            }),
+        ),
+        removal(
+            "workspace_discard",
+            "Remove a workspace even though its folder has uncommitted changes: they are deleted with it, untracked \
+             files included, and can't be brought back. Its branch and commits are kept. Refused while an agent \
+             runs in it. The user is asked to approve every call, so first tell them which workspace and what would \
+             be lost. Use workspace_remove when there is nothing uncommitted.",
             json!({
                 "type": "object",
                 "properties": {"workspace_id": {"type": "integer"}},

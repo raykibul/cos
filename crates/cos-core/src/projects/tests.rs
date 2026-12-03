@@ -270,6 +270,39 @@ async fn names_skip_branches_that_already_exist() {
 }
 
 #[tokio::test]
+async fn discarding_a_workspace_deletes_unsaved_work_and_keeps_its_branch() {
+    let fixture = Fixture::new();
+    let project = fixture.add_repo().await;
+    let workspace = fixture
+        .projects
+        .create_workspace(project.id, Base::Head, None)
+        .await
+        .unwrap();
+    std::fs::write(workspace.path.join("draft.txt"), "unsaved").unwrap();
+
+    fixture.projects.discard_workspace(workspace.id).await.unwrap();
+
+    assert!(!workspace.path.exists());
+    git(
+        &fixture.repo(),
+        &[
+            "show-ref",
+            "--verify",
+            &format!("refs/heads/{}", workspace.branch),
+        ],
+    );
+    assert!(
+        fixture
+            .projects
+            .get(project.id)
+            .await
+            .unwrap()
+            .workspaces
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn removing_a_workspace_keeps_its_branch_and_refuses_unsaved_work() {
     let fixture = Fixture::new();
     let project = fixture.add_repo().await;

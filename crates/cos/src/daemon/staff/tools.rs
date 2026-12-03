@@ -82,6 +82,7 @@ struct AgentStop {
     agent_id: i64,
 }
 
+/// `workspace_remove` and `workspace_discard`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceRemove {
@@ -147,7 +148,14 @@ impl Staff {
             "agent_read" => self.agent_read(project_id, parse(name, arguments)?).await,
             "agent_stop" => self.agent_stop(project_id, parse(name, arguments)?),
             "agent_remove" => self.agent_remove(project_id, parse(name, arguments)?),
-            "workspace_remove" => self.workspace_remove(project_id, parse(name, arguments)?).await,
+            "workspace_remove" => {
+                self.workspace_remove(project_id, parse(name, arguments)?, false)
+                    .await
+            }
+            "workspace_discard" => {
+                self.workspace_remove(project_id, parse(name, arguments)?, true)
+                    .await
+            }
             "brief_update" => self.brief_update(project_id, parse(name, arguments)?).await,
             "memory_list" => self.memory_list(project_id),
             "memory_read" => self.memory_read(project_id, parse(name, arguments)?),
@@ -366,11 +374,25 @@ impl Staff {
     /// Removes a workspace as `DELETE /v1/workspaces/{id}` does: refused
     /// while an agent runs in it or its folder has uncommitted changes, and
     /// the branch is kept.
-    async fn workspace_remove(&self, project_id: i64, remove: WorkspaceRemove) -> Result<String, ApiError> {
+    /// With `discard` (`workspace_discard`, which the user approves call
+    /// by call), uncommitted changes are deleted with the folder.
+    async fn workspace_remove(
+        &self,
+        project_id: i64,
+        remove: WorkspaceRemove,
+        discard: bool,
+    ) -> Result<String, ApiError> {
         let workspace = self.own_workspace(project_id, remove.workspace_id)?;
-        self.inner.agents.remove_workspace(workspace.id).await?;
+        let agents = &self.inner.agents;
+        let what = if discard {
+            agents.discard_workspace(workspace.id).await?;
+            "its folder, with any uncommitted changes in it"
+        } else {
+            agents.remove_workspace(workspace.id).await?;
+            "its folder"
+        };
         Ok(format!(
-            "Removed workspace {} ({}) and its folder. Its branch {} is kept.",
+            "Removed workspace {} ({}) and {what}. Its branch {} is kept.",
             workspace.id, workspace.city, workspace.branch
         ))
     }

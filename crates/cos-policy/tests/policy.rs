@@ -426,6 +426,9 @@ fn roles_change_some_answers() {
     let mut chief_tool = request("mcp__cos__approval_decide", json!({}));
     chief_tool.role = Role::Chief;
     assert_eq!(classify(&chief_tool).tier, Tier::Allowed);
+    let mut chief_discard = request("mcp__cos__workspace_discard", json!({"workspace_id": 3}));
+    chief_discard.role = Role::Chief;
+    assert_eq!(classify(&chief_discard).tier, Tier::AskUser);
 
     let mut review_edit = request("Edit", json!({"file_path": format!("{ROOT}/src/a.rs")}));
     review_edit.role = Role::Reviewer;

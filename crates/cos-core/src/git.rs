@@ -122,11 +122,17 @@ pub(crate) async fn has_uncommitted_changes(path: &Path) -> Result<bool, GitErro
     Ok(!git(path, &["status", "--porcelain"]).await?.is_empty())
 }
 
-/// Removes a worktree's folder. The branch stays.
-pub(crate) async fn remove_worktree(root: &Path, path: &Path) -> Result<(), GitError> {
-    git(root, &["worktree", "remove", &path.to_string_lossy()])
-        .await
-        .map(drop)
+/// Removes a worktree's folder. The branch stays. With `force`, a folder
+/// with uncommitted changes or untracked files goes too; without, git
+/// refuses it.
+pub(crate) async fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<(), GitError> {
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(&path);
+    git(root, &args).await.map(drop)
 }
 
 /// Forgets worktrees whose folders were deleted by hand.
