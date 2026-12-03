@@ -28,7 +28,7 @@ Change it only together with all sides.
   - **Model:** `COS_STAFF_MODEL`, else Claude's default. It can be set per project with `PUT /v1/projects/{id}/staff`.
   - **Permission mode:** `default`.
   - **User settings:** loaded (`user_settings: true`). This is your own assistant.
-  - **MCP:** one server, `cos` (`cos mcp --agent <id>`), with the staff tools below, pre-approved with `--allowedTools mcp__cos__*`.
+  - **MCP:** one server, `cos` (`cos mcp --agent <id>`), with the staff tools below, pre-approved with `--allowedTools`, one rule per tool (`mcp__cos__workspaces_list`, …). `workspace_discard` is left out of the rules, so Claude asks for each call and it reaches you as an approval.
 - **Its standing instructions** go in `--append-system-prompt`. Write them in the repo's plain style. They cover:
   - who it is (the Chief of Staff for project X);
   - that it coordinates agents in workspaces with the `cos` tools, and may start agents without asking;
@@ -55,7 +55,8 @@ Change it only together with all sides.
 | `agent_read` | `{agent_id, screen?: bool}` | `{state, last_message}` with the full last message, plus the screen text if asked. |
 | `agent_stop` | `{agent_id}` | Stops the agent. |
 | `agent_remove` | `{agent_id}` | Forgets a stopped agent: its session and terminal. Its workspace, its branch and Claude's own session history stay. Refused (409) while it runs. |
-| `workspace_remove` | `{workspace_id}` | Removes a workspace as `DELETE /v1/workspaces/{id}` does: its folder is deleted and its exited agents are forgotten; the branch is kept, so no commit is lost. Refused (409) while an agent runs in it, or when the folder has uncommitted changes. There is no way to force it: the chief has the changes committed, or tells you. |
+| `workspace_remove` | `{workspace_id}` | Removes a workspace as `DELETE /v1/workspaces/{id}` does: its folder is deleted and its exited agents are forgotten; the branch is kept, so no commit is lost. Refused (409) while an agent runs in it, or when the folder has uncommitted changes. |
+| `workspace_discard` | `{workspace_id}` | `workspace_remove` for a folder with uncommitted changes: they are deleted with it, untracked files included. The branch is kept. Refused (409) while an agent runs in it. **Not pre-approved:** each call is a permission request you answer. |
 | `brief_update` | `{brief}` | Saves the brief. At most 4 KiB. |
 | `memory_list` | – | Its notes: `name`, `description`, `bytes` and `updated` (RFC 3339), with `max_notes`. |
 | `memory_read` | `{name}` | One note in full: `name`, `description`, `updated`, `body`. An unknown name gets an error that lists the names there are. |

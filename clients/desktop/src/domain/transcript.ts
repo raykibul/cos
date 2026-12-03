@@ -179,6 +179,7 @@ const cosTools: Record<string, string> = {
   agent_stop: "Stopped an agent",
   agent_remove: "Removed a session",
   workspace_remove: "Removed a workspace",
+  workspace_discard: "Removed a workspace and its changes",
   brief_update: "Updated its brief",
   memory_list: "Looked at its notes",
   memory_read: "Read a note",

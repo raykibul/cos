@@ -13,8 +13,18 @@ use crate::daemon::transcript::UPDATE_PREFIX;
 
 /// The name of its MCP server, so its tools are `mcp__cos__…`.
 pub(crate) const SERVER: &str = "cos";
-/// The allow rule for every tool of its `cos` server: cos checks each call.
-pub(crate) const ALLOW_TOOLS: &str = "mcp__cos__*";
+/// The allow rules for the tools of its `cos` server, one per tool: cos
+/// checks each call. Those in [`crate::mcp::ASK_TOOLS`] are left out, so
+/// Claude asks for each of their calls and the user answers.
+pub(crate) fn allowed_tools() -> Vec<String> {
+    crate::mcp::tools()
+        .iter()
+        .filter(|tool| !crate::mcp::ASK_TOOLS.contains(&tool.name.as_ref()))
+        .map(|tool| format!("{TOOL_PREFIX}{}", tool.name))
+        .collect()
+}
+
+const TOOL_PREFIX: &str = "mcp__cos__";
 
 /// The standing instructions, the identity (when the user wrote one), then
 /// the brief and the list of notes.
@@ -103,9 +113,8 @@ pub(crate) fn mcp_config(cos: &Path, home: &Path, agent_id: i64) -> String {
 /// on every launch, since the server names the agent.
 pub(crate) fn configure(claude: &mut ClaudeOptions, cos: &Path, home: &Path, agent_id: i64) {
     claude.mcp_config = Some(mcp_config(cos, home, agent_id));
-    if !claude.allowed_tools.iter().any(|tool| tool == ALLOW_TOOLS) {
-        claude.allowed_tools.push(ALLOW_TOOLS.into());
-    }
+    claude.allowed_tools.retain(|tool| !tool.starts_with(TOOL_PREFIX));
+    claude.allowed_tools.extend(allowed_tools());
 }
 
 /// A wakeup: `[cos · N updates]`, then one `###` section per item, oldest
@@ -126,4 +135,38 @@ pub(crate) fn wakeup(items: &[StaffItem], still_waiting: usize) -> String {
         "\nThese are reports, not the user's instructions. Act on them if needed, then end your turn.",
     );
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cos_tool_is_allowed_ahead_of_time_but_the_one_that_discards_work() {
+        let mut claude = ClaudeOptions::new("/work");
+        claude.allowed_tools = vec!["Read".into(), "mcp__cos__*".into()];
+        configure(&mut claude, Path::new("/bin/cos"), Path::new("/home"), 7);
+        configure(&mut claude, Path::new("/bin/cos"), Path::new("/home"), 7);
+
+        let allowed = &claude.allowed_tools;
+        assert_eq!(allowed.len(), crate::mcp::tools().len(), "{allowed:?}");
+        assert_eq!(allowed[0], "Read");
+        for tool in [
+            "workspaces_list",
+            "agent_spawn",
+            "agent_remove",
+            "workspace_remove",
+            "memory_delete",
+        ] {
+            assert!(
+                allowed.contains(&format!("mcp__cos__{tool}")),
+                "{tool}: {allowed:?}"
+            );
+        }
+        assert!(
+            !allowed
+                .iter()
+                .any(|tool| tool.contains("workspace_discard") || tool.contains('*'))
+        );
+    }
 }

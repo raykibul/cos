@@ -147,6 +147,7 @@ async fn initialize_list_and_call_round_trip() {
             "agent_stop",
             "agent_remove",
             "workspace_remove",
+            "workspace_discard",
             "brief_update",
             "memory_list",
             "memory_read",

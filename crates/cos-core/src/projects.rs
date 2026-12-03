@@ -285,7 +285,7 @@ impl Projects {
             Ok(workspace) => workspace,
             Err(error) => {
                 // Don't leave a worktree nobody knows about.
-                let _ = git::remove_worktree(root, &path).await;
+                let _ = git::remove_worktree(root, &path, false).await;
                 return Err(error.into());
             }
         };
@@ -393,11 +393,24 @@ impl Projects {
     /// Deletes the workspace's folder and forgets it. Refuses if the folder
     /// has uncommitted changes. The branch, and so every commit, stays.
     pub async fn remove_workspace(&self, id: i64) -> Result<(), ProjectError> {
+        self.remove_workspace_with(id, false).await
+    }
+
+    /// The same, for a folder with uncommitted changes too: they are deleted
+    /// with it, untracked files included. The branch still stays.
+    pub async fn discard_workspace(&self, id: i64) -> Result<(), ProjectError> {
+        self.remove_workspace_with(id, true).await
+    }
+
+    async fn remove_workspace_with(&self, id: i64, discard: bool) -> Result<(), ProjectError> {
         let workspace = self.workspace(id)?;
         let project = self.project(workspace.project_id)?;
 
+        let mut discarded = false;
         if workspace.path.exists() {
-            if git::has_uncommitted_changes(&workspace.path).await? {
+            let dirty = git::has_uncommitted_changes(&workspace.path).await?;
+            discarded = dirty && discard;
+            if dirty && !discard {
                 return Err(ProjectError::Conflict(format!(
                     "{} has uncommitted changes in {}. Commit or discard them first; its branch {} is kept either way.",
                     workspace.label(),
@@ -405,7 +418,7 @@ impl Projects {
                     workspace.branch
                 )));
             }
-            git::remove_worktree(&project.root, &workspace.path).await?;
+            git::remove_worktree(&project.root, &workspace.path, discarded).await?;
         } else {
             // Someone deleted the folder by hand; tell git it's gone.
             git::prune_worktrees(&project.root).await?;
@@ -423,6 +436,7 @@ impl Projects {
                 "project_id": workspace.project_id,
                 "name": workspace.name,
                 "branch": workspace.branch,
+                "discarded_changes": discarded,
             }),
         )?;
         Ok(())
