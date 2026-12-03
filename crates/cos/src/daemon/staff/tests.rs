@@ -826,6 +826,77 @@ async fn every_tool_works_on_its_own_project_only() {
     assert_eq!(resumed, format!("Resumed agent {agent_id} and sent the message."));
     fixture.until_says(agent_id, "echo: once more").await;
 
+    // agent_remove and workspace_remove: only what has stopped, and never
+    // uncommitted work.
+    let scratch = fixture
+        .tool_json(staff.id, "workspace_create", json!({ "title": "Scratch" }))
+        .await;
+    let scratch_id = scratch["id"].as_i64().unwrap();
+    let scratch_path = std::path::PathBuf::from(scratch["path"].as_str().unwrap());
+    let spawned = fixture
+        .tool_json(
+            staff.id,
+            "agent_spawn",
+            json!({ "prompt": "try it", "workspace_id": scratch_id }),
+        )
+        .await;
+    let doomed = spawned["agent_id"].as_i64().unwrap();
+    fixture.until_says(doomed, "echo: try it").await;
+    for (tool, arguments) in [
+        ("agent_remove", json!({ "agent_id": doomed })),
+        ("workspace_remove", json!({ "workspace_id": scratch_id })),
+    ] {
+        let running = fixture.tool(staff.id, tool, arguments).await.unwrap_err();
+        assert!(running.to_string().contains("stop it first"), "{running:#}");
+        assert_eq!(status(running), 409);
+    }
+    fixture
+        .tool(staff.id, "agent_stop", json!({ "agent_id": doomed }))
+        .await
+        .unwrap();
+    fixture.until_state(doomed, AgentState::Exited).await;
+    std::fs::write(scratch_path.join("notes.txt"), "not committed").unwrap();
+    let dirty = fixture
+        .tool(
+            staff.id,
+            "workspace_remove",
+            json!({ "workspace_id": scratch_id }),
+        )
+        .await
+        .unwrap_err();
+    assert!(dirty.to_string().contains("uncommitted changes"), "{dirty:#}");
+    assert!(scratch_path.join("notes.txt").exists());
+    let removed = fixture
+        .tool(staff.id, "agent_remove", json!({ "agent_id": doomed }))
+        .await
+        .unwrap();
+    assert_eq!(
+        removed,
+        format!("Removed agent {doomed}. Its workspace and branch stay.")
+    );
+    assert!(fixture.client.agent(doomed).await.is_err());
+    assert!(scratch_path.is_dir());
+    std::fs::remove_file(scratch_path.join("notes.txt")).unwrap();
+    let removed = fixture
+        .tool(
+            staff.id,
+            "workspace_remove",
+            json!({ "workspace_id": scratch_id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        removed,
+        format!(
+            "Removed workspace {scratch_id} ({}) and its folder. Its branch {} is kept.",
+            scratch["city"].as_str().unwrap(),
+            scratch["branch"].as_str().unwrap()
+        )
+    );
+    assert!(!scratch_path.exists());
+    let list = fixture.tool_json(staff.id, "workspaces_list", json!({})).await;
+    assert!(!list.to_string().contains("Scratch"), "{list}");
+
     // There is no run_start any more.
     let gone = fixture
         .tool(
@@ -842,6 +913,10 @@ async fn every_tool_works_on_its_own_project_only() {
         ("agent_read", json!({ "agent_id": other_agent })),
         ("agent_send", json!({ "agent_id": other_agent, "message": "hi" })),
         ("agent_stop", json!({ "agent_id": other_agent })),
+        ("agent_remove", json!({ "agent_id": other_agent })),
+        ("agent_remove", json!({ "agent_id": staff.id })),
+        ("workspace_remove", json!({ "workspace_id": other_workspace })),
+        ("workspace_remove", json!({ "workspace_id": staff.workspace_id })),
         ("agent_read", json!({ "agent_id": staff.id })),
         (
             "agent_spawn",
@@ -899,8 +974,8 @@ async fn a_spawned_agents_news_wakes_the_chief_through_its_inbox() {
     let tools = fixture.say(staff.id, "mcp tools").await;
     assert_eq!(
         tools,
-        "workspaces_list,workspace_create,agent_spawn,agent_send,agent_read,agent_stop,brief_update,memory_list,\
-         memory_read,memory_write,memory_delete"
+        "workspaces_list,workspace_create,agent_spawn,agent_send,agent_read,agent_stop,agent_remove,\
+         workspace_remove,brief_update,memory_list,memory_read,memory_write,memory_delete"
     );
     let spawn = json!({ "prompt": "say hi", "workspace_id": fixture.workspace_id, "report": true });
     let spawned = fixture.say(staff.id, &format!("mcp agent_spawn {spawn}")).await;

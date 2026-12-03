@@ -359,6 +359,8 @@ public struct ToolCall: Codable, Equatable, Sendable {
         "agent_send": "Messaged an agent",
         "agent_read": "Checked on an agent",
         "agent_stop": "Stopped an agent",
+        "agent_remove": "Removed a session",
+        "workspace_remove": "Removed a workspace",
         "brief_update": "Updated its brief",
         "memory_list": "Looked at its notes",
         "memory_read": "Read a note",

@@ -54,6 +54,8 @@ Change it only together with all sides.
 | `agent_send` | `{agent_id, message, attachments?, report?: bool}` | Types a message into the agent, as one bracketed paste. A stopped agent is resumed first. `report` changes whether it reports, before the message goes in. |
 | `agent_read` | `{agent_id, screen?: bool}` | `{state, last_message}` with the full last message, plus the screen text if asked. |
 | `agent_stop` | `{agent_id}` | Stops the agent. |
+| `agent_remove` | `{agent_id}` | Forgets a stopped agent: its session and terminal. Its workspace, its branch and Claude's own session history stay. Refused (409) while it runs. |
+| `workspace_remove` | `{workspace_id}` | Removes a workspace as `DELETE /v1/workspaces/{id}` does: its folder is deleted and its exited agents are forgotten; the branch is kept, so no commit is lost. Refused (409) while an agent runs in it, or when the folder has uncommitted changes. There is no way to force it: the chief has the changes committed, or tells you. |
 | `brief_update` | `{brief}` | Saves the brief. At most 4 KiB. |
 | `memory_list` | – | Its notes: `name`, `description`, `bytes` and `updated` (RFC 3339), with `max_notes`. |
 | `memory_read` | `{name}` | One note in full: `name`, `description`, `updated`, `body`. An unknown name gets an error that lists the names there are. |

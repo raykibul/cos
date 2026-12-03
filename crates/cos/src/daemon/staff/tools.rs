@@ -75,10 +75,17 @@ struct AgentRead {
     screen: bool,
 }
 
+/// `agent_stop` and `agent_remove`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentStop {
     agent_id: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceRemove {
+    workspace_id: i64,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +146,8 @@ impl Staff {
             }
             "agent_read" => self.agent_read(project_id, parse(name, arguments)?).await,
             "agent_stop" => self.agent_stop(project_id, parse(name, arguments)?),
+            "agent_remove" => self.agent_remove(project_id, parse(name, arguments)?),
+            "workspace_remove" => self.workspace_remove(project_id, parse(name, arguments)?).await,
             "brief_update" => self.brief_update(project_id, parse(name, arguments)?).await,
             "memory_list" => self.memory_list(project_id),
             "memory_read" => self.memory_read(project_id, parse(name, arguments)?),
@@ -342,6 +351,28 @@ impl Staff {
         let agent = self.own_agent(project_id, stop.agent_id)?;
         self.inner.agents.stop(agent.id)?;
         Ok(format!("Stopping agent {}.", agent.id))
+    }
+
+    /// Forgets a stopped agent. Its workspace and branch stay.
+    fn agent_remove(&self, project_id: i64, remove: AgentStop) -> Result<String, ApiError> {
+        let agent = self.own_agent(project_id, remove.agent_id)?;
+        self.inner.agents.remove(agent.id)?;
+        Ok(format!(
+            "Removed agent {}. Its workspace and branch stay.",
+            agent.id
+        ))
+    }
+
+    /// Removes a workspace as `DELETE /v1/workspaces/{id}` does: refused
+    /// while an agent runs in it or its folder has uncommitted changes, and
+    /// the branch is kept.
+    async fn workspace_remove(&self, project_id: i64, remove: WorkspaceRemove) -> Result<String, ApiError> {
+        let workspace = self.own_workspace(project_id, remove.workspace_id)?;
+        self.inner.agents.remove_workspace(workspace.id).await?;
+        Ok(format!(
+            "Removed workspace {} ({}) and its folder. Its branch {} is kept.",
+            workspace.id, workspace.city, workspace.branch
+        ))
     }
 
     async fn brief_update(&self, project_id: i64, update: BriefUpdate) -> Result<String, ApiError> {

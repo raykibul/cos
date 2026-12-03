@@ -31,8 +31,8 @@ pub(crate) struct McpArgs {
 }
 
 const INSTRUCTIONS: &str = "Tools for a project's Chief of Staff in cos: list and create workspaces, start agents \
-in them, talk to them, read what they said, stop them, and keep your brief and memory notes. Every call acts on your \
-own project only.";
+in them, talk to them, read what they said, stop them, remove the sessions and workspaces that are done with, and \
+keep your brief and memory notes. Every call acts on your own project only.";
 
 pub(crate) async fn run(home: &CosHome, args: McpArgs) -> anyhow::Result<ExitCode> {
     let bridge = Bridge {
@@ -196,6 +196,32 @@ pub(crate) fn tools() -> Vec<Tool> {
             }),
             false,
         ),
+        removal(
+            "agent_remove",
+            "Remove a stopped agent's session: cos forgets it and its terminal. Its workspace, branch and Claude's \
+             own session history stay. Refused while the agent runs: stop it first (agent_stop) and wait until its \
+             state is exited. For sessions that are done with; ask the user before removing one you didn't start.",
+            json!({
+                "type": "object",
+                "properties": {"agent_id": {"type": "integer"}},
+                "required": ["agent_id"],
+                "additionalProperties": false
+            }),
+        ),
+        removal(
+            "workspace_remove",
+            "Remove a workspace: its folder (the git worktree) is deleted and the sessions in it are forgotten. Its \
+             branch is kept, so no commit is lost. Refused while an agent runs in it (stop it first), and refused if \
+             the folder has uncommitted changes: have them committed, or tell the user, since you can't discard \
+             them. For workspaces whose work is merged or abandoned; ask the user before removing one you didn't \
+             create.",
+            json!({
+                "type": "object",
+                "properties": {"workspace_id": {"type": "integer"}},
+                "required": ["workspace_id"],
+                "additionalProperties": false
+            }),
+        ),
         tool(
             "brief_update",
             "Save your brief, replacing the old one: what you're working on now, for whom, and what's open. At most \
@@ -257,6 +283,13 @@ pub(crate) fn tools() -> Vec<Tool> {
             false,
         ),
     ]
+}
+
+/// A tool that deletes something of the user's project.
+fn removal(name: &'static str, description: &'static str, schema: Value) -> Tool {
+    let mut tool = tool(name, description, schema, false);
+    tool.annotations = tool.annotations.map(|annotations| annotations.destructive(true));
+    tool
 }
 
 fn tool(name: &'static str, description: &'static str, schema: Value, read_only: bool) -> Tool {
