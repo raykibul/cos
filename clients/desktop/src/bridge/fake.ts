@@ -1462,6 +1462,8 @@ export class FakeBridge implements Bridge {
   async copyText(text: string): Promise<void> {
     this.calls.copyText.push(text);
     console.info(`[fake bridge] copy_text(${JSON.stringify(text)})`);
+    // In a browser, the page's clipboard stands in for the Mac's.
+    await navigator.clipboard?.writeText(text).catch(() => undefined);
   }
 
   // MARK: Port forwarding, kept by the shell for the host in use
