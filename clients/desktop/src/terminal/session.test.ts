@@ -104,6 +104,29 @@ describe("TerminalSession", () => {
     expect(session.phase.kind).toBe("live");
   });
 
+  it("hands over what the program copies, from live output only", async () => {
+    const copied: string[] = [];
+    session.onCopy = (value) => copied.push(value);
+    session.start();
+    await flush();
+    const copy = `\x1b]52;c;${b64("from the other machine")}\x07`;
+
+    backend.emit({ type: "snapshot", rows: 24, cols: 80, data: b64(copy) });
+    expect(copied).toEqual([]);
+
+    // Split across two messages; the emulator still gets every byte.
+    backend.emit({ type: "output", data: b64(copy.slice(0, 9)) });
+    backend.emit({ type: "output", data: b64(copy.slice(9)) });
+    expect(copied).toEqual(["from the other machine"]);
+    expect(sink.log.slice(2).join("")).toBe(`write ${copy.slice(0, 9)}write ${copy.slice(9)}`);
+
+    // A reconnect forgets half a sequence.
+    backend.emit({ type: "output", data: b64(copy.slice(0, 9)) });
+    backend.emit({ type: "snapshot", rows: 24, cols: 80, data: "" });
+    backend.emit({ type: "output", data: b64(copy.slice(9)) });
+    expect(copied).toHaveLength(1);
+  });
+
   it("follows the PTY's resizes and its exit", async () => {
     session.start();
     await flush();

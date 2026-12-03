@@ -27,6 +27,7 @@ fn main() {
         "reveal_path",
         "open_in_terminal",
         "open_url",
+        "copy_text",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)),

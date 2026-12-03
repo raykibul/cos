@@ -1062,9 +1062,14 @@ export class FakeBridge implements Bridge {
   /** Each host's forwarded ports (fake/forwards.ts); `forwards.opened` lists what Open opened. */
   readonly forwards = new FakeForwards();
   /** What the shell would show; tests read these. */
-  readonly calls: { setWaitingCount: number[]; notify: { title: string; body: string }[] } = {
+  readonly calls: {
+    setWaitingCount: number[];
+    notify: { title: string; body: string }[];
+    copyText: string[];
+  } = {
     setWaitingCount: [],
     notify: [],
+    copyText: [],
   };
 
   constructor(options: FakeOptions = {}) {
@@ -1452,6 +1457,11 @@ export class FakeBridge implements Bridge {
 
   async openUrl(url: string): Promise<void> {
     console.info(`[fake bridge] open_url(${JSON.stringify(url)})`);
+  }
+
+  async copyText(text: string): Promise<void> {
+    this.calls.copyText.push(text);
+    console.info(`[fake bridge] copy_text(${JSON.stringify(text)})`);
   }
 
   // MARK: Port forwarding, kept by the shell for the host in use

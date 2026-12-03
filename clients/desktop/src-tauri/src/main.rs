@@ -53,6 +53,7 @@ fn main() {
             commands::reveal_path,
             commands::open_in_terminal,
             commands::open_url,
+            commands::copy_text,
         ])
         .setup(move |app| {
             // Saved hosts live in the app's config folder
