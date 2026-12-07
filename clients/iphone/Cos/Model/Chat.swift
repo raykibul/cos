@@ -530,6 +530,10 @@ final class Chat {
         return rows
     }
 
+    /// The last row is a message of yours still on its way: the chat goes
+    /// to its end for it, wherever you had scrolled.
+    var lastRowIsPending: Bool { !pending.isEmpty }
+
     /// For each message in the transcript that is yours, when Claude's next
     /// entry came: the moment it had seen it.
     private func answeredAt() -> [Int: Int64] {
@@ -574,11 +578,19 @@ final class Chat {
 
     /// A tool call as one short line: Bash's command, else the tool and its argument.
     static func describe(_ tool: ToolCall) -> String {
-        let summary = tool.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = tool.detail
         if tool.isCosTool { return tool.title }
         if summary.isEmpty { return tool.title }
         if tool.name == "Bash" { return summary }
         return "\(tool.title) \(summary)"
+    }
+
+    /// What a tool row says after the tool's name: its argument in words,
+    /// or, for one of cos's tools that names only an agent, that agent.
+    func detail(of tool: ToolCall) -> String {
+        let detail = tool.detail
+        if detail.isEmpty, tool.isCosTool, let agent = session.agent(id: tool.agentId) { return agent.title }
+        return detail
     }
 
     /// The session an `agent_spawn` started: by the id in its result, or,

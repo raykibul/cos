@@ -78,8 +78,4 @@ extension CosClient {
         if let message = message.nonEmpty { body["message"] = message }
         return try await sendJSON("POST", "/v1/approvals/\(approvalId)", body: body)
     }
-
-    private static func queryValue(_ text: String) -> String {
-        text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))) ?? text
-    }
 }

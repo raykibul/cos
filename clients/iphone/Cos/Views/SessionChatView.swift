@@ -28,59 +28,47 @@ struct SessionChatView: View {
 
     var body: some View {
         let agent = chat.agent
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    if chat.rows.isEmpty && !chat.isLoading {
-                        EmptySession(agent: agent) { navigator.open(.terminal(agentId: agentId)) }
-                    }
-                    ForEach(chat.rows) { row in
-                        ChatRowView(chat: chat, row: row)
-                            .id(row.id)
-                    }
-                    ForEach(chat.agentsWaiting, id: \.agent.id) { entry in
-                        WaitingMessage(session: session, agent: entry.agent, approval: entry.approval)
-                            .id("waiting-\(entry.agent.id)")
-                    }
-                    if chat.isTyping {
-                        TypingBubble(activity: chat.activity) { navigator.open(.terminal(agentId: agentId)) }
-                            .id("typing")
-                            .transition(.opacity)
-                    }
-                    if let error = chat.error, !chat.rows.isEmpty {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(Palette.red)
-                            .frame(maxWidth: .infinity)
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if chat.rows.isEmpty && !chat.isLoading {
+                    EmptySession(agent: agent) { navigator.open(.terminal(agentId: agentId)) }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
-            .background(ChatWallpaper())
-            .refreshable {
-                await session.refresh()
-                await chat.read()
-            }
-            .animation(.easeOut(duration: 0.2), value: chat.isTyping)
-            .onChange(of: chat.rows.count + chat.agentsWaiting.count + (chat.isTyping ? 1 : 0)) { old, _ in
-                if old == 0 {
-                    Task { @MainActor in
-                        await Task.yield()
-                        proxy.scrollTo("bottom", anchor: .bottom)
-                    }
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                ForEach(chat.rows) { row in
+                    ChatRowView(chat: chat, row: row)
+                        .id(row.id)
+                }
+                ForEach(chat.agentsWaiting, id: \.agent.id) { entry in
+                    WaitingMessage(session: session, agent: entry.agent, approval: entry.approval)
+                        .id("waiting-\(entry.agent.id)")
+                }
+                if chat.isTyping {
+                    TypingBubble(activity: chat.activity) { navigator.open(.terminal(agentId: agentId)) }
+                        .id("typing")
+                        .transition(.opacity)
+                }
+                if let error = chat.error, !chat.rows.isEmpty {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.red)
+                        .frame(maxWidth: .infinity)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .chatScroll(count: chat.rows.count + chat.agentsWaiting.count + (chat.isTyping ? 1 : 0), mineIsLast: chat.lastRowIsPending)
+        .background(ChatWallpaper())
+        .refreshable {
+            await session.refresh()
+            await chat.read()
+        }
+        .animation(.easeOut(duration: 0.2), value: chat.isTyping)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if agent != nil {
                 Composer(chat: chat, focused: $composing)
-                    .background(Palette.page.opacity(0.97).ignoresSafeArea(edges: .bottom))
+                    .background(Palette.page.ignoresSafeArea(edges: .bottom))
             }
         }
         .navigationBarTitleDisplayMode(.inline)

@@ -334,3 +334,22 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
             == ["description": "How we tag", "body": "Tag from main."])
     }
 }
+
+@Suite struct ToolDetailTests {
+    @Test func aPlainSummaryIsTheDetail() {
+        #expect(ToolCall(name: "Bash", summary: " npm test ").detail == "npm test")
+        #expect(ToolCall(name: "Read").detail == "")
+    }
+
+    @Test func wordsArePickedOutOfAJSONSummary() {
+        #expect(ToolCall(name: "mcp__cos__agent_send", summary: #"{"agent_id":7,"message":"Run the whole suite"}"#).detail == "Run the whole suite")
+        #expect(ToolCall(name: "mcp__repl__run", summary: #"{"code":"await tools.list()"}"#).detail == "await tools.list()")
+        // Only ids: nothing to say, rather than raw JSON.
+        #expect(ToolCall(name: "mcp__cos__agent_read", summary: #"{"agent_id":7}"#).detail == "")
+    }
+
+    @Test func aSummaryCutBeforeItClosedKeepsWhatItHas() {
+        #expect(ToolCall(name: "mcp__cos__agent_send", summary: #"{"agent_id":7,"message":"Run the whole suite and tell me wh…"#).detail == "Run the whole suite and tell me wh…")
+        #expect(ToolCall(name: "mcp__cos__agent_read", summary: #"{"agent_id":7,"li…"#).detail == "")
+    }
+}

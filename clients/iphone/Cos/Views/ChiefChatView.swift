@@ -27,60 +27,47 @@ struct ChiefChatView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    if chat.rows.isEmpty && !chat.isLoading {
-                        EmptyChief(
-                            project: chat.project?.name ?? "this project", started: chat.staff?.hasStarted ?? false,
-                            briefed: !(chat.staff?.brief.isEmpty ?? true) || !(chat.staff?.identity.isEmpty ?? true)
-                        ) { suggestion in
-                            chat.draft = suggestion
-                            composing = true
-                        } openMemory: {
-                            navigator.open(.chiefMemory(projectId: projectId))
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if chat.rows.isEmpty && !chat.isLoading {
+                    EmptyChief(
+                        project: chat.project?.name ?? "this project", started: chat.staff?.hasStarted ?? false,
+                        briefed: !(chat.staff?.brief.isEmpty ?? true) || !(chat.staff?.identity.isEmpty ?? true)
+                    ) { suggestion in
+                        chat.draft = suggestion
+                        composing = true
+                    } openMemory: {
+                        navigator.open(.chiefMemory(projectId: projectId))
                     }
-                    ForEach(chat.rows) { row in
-                        ChatRowView(chat: chat, row: row)
-                            .id(row.id)
-                    }
-                    ForEach(chat.agentsWaiting, id: \.agent.id) { entry in
-                        WaitingMessage(session: session, agent: entry.agent, approval: entry.approval)
-                            .id("waiting-\(entry.agent.id)")
-                    }
-                    if chat.isTyping {
-                        TypingBubble(activity: chat.activity) {
-                            if let id = chat.agentId { navigator.open(.terminal(agentId: id)) }
-                        }
-                        .id("typing")
-                        .transition(.opacity)
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
-            .background(ChatWallpaper())
-            .refreshable { await chat.load() }
-            .animation(.easeOut(duration: 0.2), value: chat.isTyping)
-            .onChange(of: chat.rows.count + chat.agentsWaiting.count + (chat.isTyping ? 1 : 0)) { old, _ in
-                if old == 0 {
-                    // The first load jumps to the end, after layout.
-                    Task { @MainActor in
-                        await Task.yield()
-                        proxy.scrollTo("bottom", anchor: .bottom)
+                ForEach(chat.rows) { row in
+                    ChatRowView(chat: chat, row: row)
+                        .id(row.id)
+                }
+                ForEach(chat.agentsWaiting, id: \.agent.id) { entry in
+                    WaitingMessage(session: session, agent: entry.agent, approval: entry.approval)
+                        .id("waiting-\(entry.agent.id)")
+                }
+                if chat.isTyping {
+                    TypingBubble(activity: chat.activity) {
+                        if let id = chat.agentId { navigator.open(.terminal(agentId: id)) }
                     }
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    .id("typing")
+                    .transition(.opacity)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .chatScroll(count: chat.rows.count + chat.agentsWaiting.count + (chat.isTyping ? 1 : 0), mineIsLast: chat.lastRowIsPending)
+        .background(ChatWallpaper())
+        .refreshable { await chat.load() }
+        .animation(.easeOut(duration: 0.2), value: chat.isTyping)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Composer(chat: chat, focused: $composing)
-                .background(Palette.page.opacity(0.97).ignoresSafeArea(edges: .bottom))
+                .background(Palette.page.ignoresSafeArea(edges: .bottom))
         }
         .navigationBarTitleDisplayMode(.inline)
         // An opaque bar, as a chat app has: the title is unreadable over bubbles.
@@ -424,7 +411,8 @@ struct ChatRowView: View {
     }
 
     private func toolRow(_ tool: ToolCall) -> some View {
-        Button {
+        let detail = chat.detail(of: tool)
+        return Button {
             withAnimation(.snappy) { expanded.toggle() }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -435,8 +423,8 @@ struct ChatRowView: View {
                     Text(tool.title)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(tool.isError ? Palette.red : Palette.ink2)
-                    if !tool.summary.isEmpty, !expanded {
-                        Text(tool.summary)
+                    if !detail.isEmpty, !expanded {
+                        Text(detail)
                             .font(.caption.monospaced())
                             .foregroundStyle(Palette.ink3)
                             .lineLimit(1)
@@ -445,8 +433,8 @@ struct ChatRowView: View {
                         Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(Palette.red)
                     }
                 }
-                if expanded, !tool.summary.isEmpty {
-                    CodeBox(text: tool.summary)
+                if expanded, !detail.isEmpty {
+                    CodeBox(text: detail)
                 }
             }
             .padding(.horizontal, 10)

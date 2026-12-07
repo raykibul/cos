@@ -55,6 +55,7 @@ struct WorkspaceView: View {
         .pageBackground()
         .refreshable { await session.refresh() }
         .navigationTitle(workspace?.displayName ?? "Workspace")
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if session.shellsSupported, let workspace {
                 ToolbarItem(placement: .primaryAction) {

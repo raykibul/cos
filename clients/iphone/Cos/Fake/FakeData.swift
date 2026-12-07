@@ -184,7 +184,7 @@ struct FakeData {
                 TranscriptMessage(n: 4, role: .assistant, kind: .tool, tool: ToolCall(name: "Read", summary: "src/auth/session.ts"), tsMs: ago(1_480)),
                 TranscriptMessage(n: 5, role: .assistant, kind: .text, text: "Found it: `SESSION_TTL` is `12`, in minutes, but `expiresAt()` reads it as hours. That's 12 minutes, and the 5-minute idle check makes it look like five.", tsMs: ago(1_200)),
                 TranscriptMessage(n: 6, role: .assistant, kind: .tool, tool: ToolCall(name: "Edit", summary: "src/auth/session.ts"), tsMs: ago(1_100)),
-                TranscriptMessage(n: 7, role: .assistant, kind: .text, text: "Fixed, and running the whole suite now.", tsMs: ago(300)),
+                TranscriptMessage(n: 7, role: .assistant, kind: .text, text: "Fixed:\n\n```ts\nexport const SESSION_TTL = 12 * 60; // minutes, as expiresAt() and the idle check both read it\n```\n\nRunning the whole suite now.", tsMs: ago(300)),
                 TranscriptMessage(n: 8, role: .assistant, kind: .tool, tool: ToolCall(name: "Bash", summary: "npm test"), tsMs: ago(20)),
             ],
             8: [

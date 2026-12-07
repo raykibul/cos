@@ -31,6 +31,8 @@ struct WaitingView: View {
         }
         .refreshable { await session.refresh() }
         .navigationTitle("Waiting on you")
+        // The floating tab bar would cover the last card's buttons.
+        .toolbar(.hidden, for: .tabBar)
         .alert("Couldn't do that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

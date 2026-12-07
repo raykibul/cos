@@ -326,6 +326,34 @@ public struct ToolCall: Codable, Equatable, Sendable {
         output = c.string(.output)
     }
 
+    /// The summary as a row shows it. An older daemon sends a tool's whole
+    /// input as JSON when it has no main argument it knows: this picks the
+    /// words out of it (a message, a command, a prompt, a title), and gives
+    /// "" when it only holds ids, so a row never shows raw JSON.
+    public var detail: String {
+        let text = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("{") else { return text }
+        if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)), case .object(let fields) = value {
+            for key in Self.detailKeys {
+                if case .string(let words)? = fields[key], !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return words.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            return ""
+        }
+        // Cut off before it closed: take the argument up to the cut.
+        for key in Self.detailKeys {
+            guard let range = text.range(of: "\"\(key)\":\"") else { continue }
+            let rest = text[range.upperBound...]
+            let end = rest.firstIndex(of: "\"") ?? rest.endIndex
+            let words = rest[..<end].replacingOccurrences(of: "\\n", with: " ").trimmingCharacters(in: CharacterSet(charactersIn: "…\\ "))
+            if !words.isEmpty { return end == rest.endIndex ? words + "…" : words }
+        }
+        return ""
+    }
+
+    private static let detailKeys = ["message", "code", "command", "prompt", "query", "description", "title", "name"]
+
     /// The row for what a `!` command you ran in Claude's shell mode printed.
     public static let shellOutputName = "shell_output"
 
