@@ -631,10 +631,16 @@ fn summarize(name: &str, input: &Value) -> String {
         "Task" | "Agent" => field("description"),
         SPAWN_TOOL => field("title").or_else(|| field("prompt")),
         "WebSearch" => field("query"),
+        // What cos's `agent_send` tells an agent, and what tools the row
+        // doesn't know by name mostly take: a message, code, a prompt.
         _ => field("file_path")
             .or_else(|| field("notebook_path"))
             .or_else(|| field("pattern"))
-            .or_else(|| field("url")),
+            .or_else(|| field("url"))
+            .or_else(|| field("message"))
+            .or_else(|| field("code"))
+            .or_else(|| field("prompt"))
+            .or_else(|| field("query")),
     };
     match text {
         Some(text) => crate::try_cmd::first_line(text, SUMMARY_CHARS),
