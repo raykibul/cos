@@ -26,6 +26,9 @@ struct WorkspaceView: View {
                             .foregroundStyle(Palette.ink3)
                     }
                     .padding(.vertical, 2)
+                    NavigationLink(value: Route.changes(workspaceId: workspaceId)) {
+                        Label("Changes", systemImage: "plusminus")
+                    }
                 }
             }
 

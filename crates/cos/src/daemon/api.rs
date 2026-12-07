@@ -124,6 +124,8 @@ pub(crate) fn router(state: AppState) -> Router {
             "/v1/workspaces/{id}",
             patch(rename_workspace).delete(remove_workspace),
         )
+        .route("/v1/workspaces/{id}/changes", get(workspace_changes))
+        .route("/v1/workspaces/{id}/changes/diff", get(workspace_diff))
         .merge(super::remote_api::routes())
         .merge(super::agents_api::routes())
         .merge(super::staff_api::routes())
@@ -271,6 +273,34 @@ async fn remove_workspace(
     // Refused while an agent runs there.
     state.agents.remove_workspace(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What a workspace changed since its base: the files, with line counts.
+async fn workspace_changes(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<cos_core::WorkspaceChanges>, ApiError> {
+    let Path(id) = id.map_err(|_| ApiError::not_found("there is no such workspace"))?;
+    Ok(Json(state.projects.workspace_changes(id).await?))
+}
+
+#[derive(Deserialize)]
+struct DiffQuery {
+    path: String,
+}
+
+/// One changed file's diff.
+async fn workspace_diff(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+    query: Result<Query<DiffQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<cos_core::FileDiff>, ApiError> {
+    let Path(id) = id.map_err(|_| ApiError::not_found("there is no such workspace"))?;
+    let Query(query) = query.map_err(|_| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        message: "give the file as ?path=".to_owned(),
+    })?;
+    Ok(Json(state.projects.workspace_diff(id, &query.path).await?))
 }
 
 /// An error response: `{"error": message}` with a status code.

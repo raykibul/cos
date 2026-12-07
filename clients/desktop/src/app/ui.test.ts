@@ -162,4 +162,19 @@ describe("tabs per project", () => {
       saved: { 1: { tabs: [chief(1), waiting], page: waiting } },
     });
   });
+
+  it("gives the terminal's room to the changes, and back", () => {
+    const ui = createUiStore({ sessionTerminal: true, agentTerminal: true });
+    ui.showChanges(true);
+    expect(ui.store.getState()).toMatchObject({
+      changesOpen: true,
+      sessionTerminal: false,
+      agentTerminal: false,
+    });
+    ui.showSessionTerminal();
+    expect(ui.store.getState()).toMatchObject({ changesOpen: false, sessionTerminal: true });
+    ui.showChanges();
+    ui.toggleAgentTerminal(true);
+    expect(ui.store.getState()).toMatchObject({ changesOpen: false, agentTerminal: true });
+  });
 });

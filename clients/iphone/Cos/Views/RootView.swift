@@ -11,6 +11,9 @@ enum Route: Hashable {
     /// A chief's identity, brief and memory notes.
     case chiefMemory(projectId: Int)
     case workspace(id: Int)
+    /// What a workspace changed against its base, and one file's diff.
+    case changes(workspaceId: Int)
+    case diff(workspaceId: Int, path: String)
     case agent(id: Int)
     /// A session as a chat: its transcript and a composer.
     case session(agentId: Int)
@@ -46,7 +49,7 @@ final class Navigator {
         chiefs.removeAll { route in
             switch route {
             case .session(let id), .terminal(let id), .agent(let id): id == agentId
-            case .workspace(let id): id == workspaceId
+            case .workspace(let id), .changes(let id), .diff(let id, _): id == workspaceId
             default: false
             }
         }
@@ -64,6 +67,10 @@ final class Navigator {
         case "chief-terminal": tab = .chiefs; chiefs = [.chief(projectId: 1), .terminal(agentId: 40)]
         case "shell": tab = .chiefs; chiefs = [.chiefInfo(projectId: 1), .shell(id: 1)]
         case "workspace": tab = .chiefs; chiefs = [.chiefInfo(projectId: 1), .workspace(id: 5)]
+        case "changes": tab = .chiefs; chiefs = [.chief(projectId: 1), .session(agentId: 7), .changes(workspaceId: 3)]
+        case "diff":
+            tab = .chiefs
+            chiefs = [.chief(projectId: 1), .session(agentId: 7), .changes(workspaceId: 3), .diff(workspaceId: 3, path: "src/auth/session.ts")]
         case "agent": tab = .chiefs; chiefs = [.chiefInfo(projectId: 1), .agent(id: 7)]
         case "session": tab = .chiefs; chiefs = [.chief(projectId: 1), .session(agentId: 7)]
         case "session-approval": tab = .chiefs; chiefs = [.chief(projectId: 1), .session(agentId: 8)]
@@ -140,6 +147,8 @@ struct RouteView: View {
             case .chiefInfo(let projectId, let tab): ChiefInfoView(session: session, projectId: projectId, tab: tab)
             case .chiefMemory(let projectId): ChiefMemoryView(session: session, projectId: projectId)
             case .workspace(let id): WorkspaceView(session: session, workspaceId: id)
+            case .changes(let workspaceId): ChangesView(session: session, workspaceId: workspaceId)
+            case .diff(let workspaceId, let path): DiffScreen(session: session, workspaceId: workspaceId, path: path)
             case .agent(let id): AgentView(session: session, agentId: id)
             case .session(let agentId): SessionChatView(session: session, agentId: agentId)
             case .terminal(let agentId): TerminalScreen(session: session, agentId: agentId)

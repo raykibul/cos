@@ -17,6 +17,7 @@ import {
   tailscaleReason,
 } from "./fake/remote";
 import { type Footer, type Screen, inputUpdate, renderScreen, spinnerUpdate } from "./fake/screen";
+import { FakeChanges } from "./fake/changes";
 import { FakeEnv, makeEnv } from "./fake/env";
 import { FakeForwards, tooOld } from "./fake/forwards";
 import { FakeJudge } from "./fake/judge";
@@ -143,6 +144,8 @@ export class FakeDaemon {
   readonly env: FakeEnv;
   /** jev in shadow mode (fake/judge.ts). */
   readonly judge: FakeJudge;
+  /** What each workspace changed (fake/changes.ts). */
+  readonly changes = new FakeChanges();
   /** Uploaded attachments (fake/attachments.ts). */
   readonly files = new FakeFiles();
   /** Shell terminals (fake/shells.ts). */
@@ -394,6 +397,17 @@ export class FakeDaemon {
         return ok(ws);
       }
       if (method === "DELETE") return this.removeWorkspace(ws);
+    }
+    if ((p = m(/^\/v1\/workspaces\/(\d+)\/changes$/)) && method === "GET") {
+      return ok(this.changes.list(this.find(this.workspaces, Number(p[1]), "workspace")));
+    }
+    if ((p = m(/^\/v1\/workspaces\/(\d+)\/changes\/diff$/)) && method === "GET") {
+      const ws = this.find(this.workspaces, Number(p[1]), "workspace");
+      const file = q.get("path");
+      if (!file) throw new HttpError(400, "give the file as ?path=");
+      const diff = this.changes.diff(ws, file);
+      if (!diff) throw new HttpError(404, `there is no changed file ${file}`);
+      return ok(diff);
     }
     if ((p = m(/^\/v1\/workspaces\/(\d+)\/agents$/)) && method === "POST") {
       return this.createAgent(Number(p[1]), b);

@@ -12,6 +12,10 @@ public protocol CosService: EventSource {
     // Projects and workspaces
     func projects() async throws -> [Project]
     func createWorkspace(projectId: Int, base: WorkspaceBase, title: String?) async throws -> Workspace
+    /// What a workspace changed against its base, and one file's diff
+    /// ("Changes" in docs/daemon.md).
+    func workspaceChanges(id: Int) async throws -> WorkspaceChanges
+    func workspaceDiff(id: Int, path: String) async throws -> FileDiff
 
     // Agents and approvals
     func agents(workspaceId: Int?, state: AgentState?) async throws -> [Agent]

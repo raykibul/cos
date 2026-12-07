@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::cities::CITIES;
 use crate::events::kind;
+use crate::git::ChangedFile;
 use crate::{EventLog, Store, StoreError, git};
 
 const MAX_TITLE_CHARS: usize = 200;
@@ -110,6 +111,37 @@ impl From<rusqlite::Error> for ProjectError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Store(error.into())
     }
+}
+
+/// At most this many changed files are listed.
+const MAX_CHANGED_FILES: usize = 500;
+/// A file's diff is cut after this many bytes.
+const MAX_DIFF_BYTES: usize = 256 * 1024;
+
+/// What a workspace changed since its base.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceChanges {
+    /// The commit the changes are measured from.
+    pub base: String,
+    /// What the workspace started from, such as `origin/main`.
+    pub base_ref: String,
+    pub branch: String,
+    pub files: Vec<ChangedFile>,
+    /// Lines added and removed, over the files listed.
+    pub added: u64,
+    pub removed: u64,
+    /// More files changed than are listed.
+    pub truncated: bool,
+}
+
+/// One changed file's unified diff.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileDiff {
+    #[serde(flatten)]
+    pub file: ChangedFile,
+    pub diff: String,
+    /// The diff was longer than is sent.
+    pub truncated: bool,
 }
 
 pub struct Projects {
@@ -440,6 +472,75 @@ impl Projects {
             }),
         )?;
         Ok(())
+    }
+
+    /// What a workspace changed since it left its base: every file that
+    /// differs between that commit and the folder as it is now, committed
+    /// or not.
+    pub async fn workspace_changes(&self, id: i64) -> Result<WorkspaceChanges, ProjectError> {
+        let workspace = self.workspace(id)?;
+        let base = self.changes_base(&workspace).await?;
+        let mut files = git::changed_files(&workspace.path, &base).await?;
+        let total = files.len();
+        files.truncate(MAX_CHANGED_FILES);
+        let sum = |pick: fn(&ChangedFile) -> Option<u64>| files.iter().filter_map(pick).sum();
+        Ok(WorkspaceChanges {
+            base,
+            base_ref: workspace.base_ref,
+            branch: workspace.branch,
+            added: sum(|file| file.added),
+            removed: sum(|file| file.removed),
+            truncated: total > files.len(),
+            files,
+        })
+    }
+
+    /// One changed file's unified diff. `path` must be a file
+    /// [`workspace_changes`](Self::workspace_changes) lists, so nothing
+    /// outside the workspace can be read through it.
+    pub async fn workspace_diff(&self, id: i64, path: &str) -> Result<FileDiff, ProjectError> {
+        let workspace = self.workspace(id)?;
+        let base = self.changes_base(&workspace).await?;
+        let file = git::changed_files(&workspace.path, &base)
+            .await?
+            .into_iter()
+            .find(|file| file.path == path)
+            .ok_or_else(|| {
+                ProjectError::NotFound(format!("{path} hasn't changed in {}", workspace.label()))
+            })?;
+        let mut diff = git::file_diff(&workspace.path, &base, &file).await?;
+        let truncated = diff.len() > MAX_DIFF_BYTES;
+        if truncated {
+            // Cut at the last whole line that fits.
+            let mut end = MAX_DIFF_BYTES;
+            while !diff.is_char_boundary(end) {
+                end -= 1;
+            }
+            let end = diff[..end].rfind('\n').map_or(end, |newline| newline + 1);
+            diff.truncate(end);
+        }
+        Ok(FileDiff {
+            file,
+            diff,
+            truncated,
+        })
+    }
+
+    /// The commit a workspace's changes are measured from: the newest one
+    /// its branch shares with what it started from, so commits merged in
+    /// from the base since don't count as its own. Falls back to the commit
+    /// it was created at.
+    async fn changes_base(&self, workspace: &Workspace) -> Result<String, ProjectError> {
+        if !workspace.path.exists() {
+            return Err(ProjectError::NotFound(format!(
+                "{}'s folder, {}, is gone",
+                workspace.label(),
+                workspace.path.display()
+            )));
+        }
+        Ok(git::merge_base(&workspace.path, "HEAD", &workspace.base_ref)
+            .await
+            .unwrap_or_else(|_| workspace.base_commit.clone()))
     }
 
     fn project(&self, id: i64) -> Result<Project, ProjectError> {
