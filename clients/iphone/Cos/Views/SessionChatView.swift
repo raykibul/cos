@@ -138,6 +138,9 @@ struct SessionChatView: View {
         Menu {
             Button("Session details", systemImage: "info.circle") { navigator.open(.agent(id: agentId)) }
             Button("Terminal", systemImage: "terminal") { navigator.open(.terminal(agentId: agentId)) }
+            if let workspaceId = agent?.workspaceId, agent?.role != .staff, session.workspace(id: workspaceId) != nil {
+                Button("Changes", systemImage: "plusminus") { navigator.open(.changes(workspaceId: workspaceId)) }
+            }
             if let projectId = chat.projectId, session.staffs[projectId] != nil {
                 Button("Chat with the chief", systemImage: "bubble.left") { navigator.open(.chief(projectId: projectId)) }
             }

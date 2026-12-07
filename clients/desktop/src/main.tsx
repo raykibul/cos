@@ -110,6 +110,7 @@ async function main() {
     chiefSession: params.has("session") ? Number(params.get("session")) : null,
     sessionTerminal: params.has("sessionterminal"),
     agentTerminal: params.has("terminal"),
+    changesOpen: params.has("changes"),
     sidebar: params.has("nosidebar") ? "hidden" : savedSidebar(),
   });
   followAttention(cos);

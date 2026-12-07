@@ -181,6 +181,55 @@ describe("sidebar", () => {
     expect(ui.store.getState().page).toEqual({ kind: "agent", id: 7 });
   });
 
+  it("shows what a session changed beside the chief, and a file's diff on a click", async () => {
+    const { user, ui, daemon } = await renderApp({ kind: "chief", id: 1 });
+    await user.click(sidebar().getByRole("treeitem", { name: /Fix login bug/ }));
+    const pane = () =>
+      within(screen.getByRole("complementary", { name: "Session beside the chat" }));
+    await user.click(pane().getByRole("button", { name: "Changes" }));
+    expect(ui.store.getState().changesOpen).toBe(true);
+    expect(pane().queryByRole("textbox", { name: "Message Fix login bug" })).toBeNull();
+
+    const changes = within(await pane().findByRole("region", { name: "Changes" }));
+    expect(changes.getByText("5 files changed")).toBeInTheDocument();
+    expect(changes.getByText("against origin/main")).toBeInTheDocument();
+    expect(
+      changes.getByRole("button", { name: "docs/login.png, new, binary" }),
+    ).toBeInTheDocument();
+    const file = changes.getByRole("button", { name: "src/auth/session.ts, modified, +7 −2" });
+    expect(file).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(file);
+    const diff = within(await changes.findByRole("group", { name: "Diff of src/auth/session.ts" }));
+    expect(diff.getByText("const REFRESH_MARGIN_MS = 60_000;")).toBeInTheDocument();
+    expect(daemon.requests.map((r) => r.path)).toContain(
+      "/v1/workspaces/3/changes/diff?path=src%2Fauth%2Fsession.ts",
+    );
+
+    // Refresh reads the list again.
+    daemon.changes.set(3, []);
+    await user.click(changes.getByRole("button", { name: "Refresh the changes" }));
+    expect(await changes.findByText("Nothing has changed yet")).toBeInTheDocument();
+
+    // The terminal takes the changes' place.
+    await user.click(pane().getByRole("button", { name: "Terminal" }));
+    expect(ui.store.getState().changesOpen).toBe(false);
+    expect(pane().queryByRole("region", { name: "Changes" })).toBeNull();
+  });
+
+  it("shows the changes beside the conversation on a session's own page", async () => {
+    const { user, ui } = await renderApp({ kind: "agent", id: 7 });
+    await user.click(main().getByRole("button", { name: "Show the changes" }));
+    const side = within(screen.getByRole("complementary", { name: "Changes" }));
+    expect(await side.findByText("5 files changed")).toBeInTheDocument();
+    // The conversation stays, so you can answer with the diff in view.
+    expect(main().getByRole("textbox", { name: "Message Fix login bug" })).toBeInTheDocument();
+
+    await user.click(main().getByRole("button", { name: "Show the terminal" }));
+    expect(ui.store.getState().changesOpen).toBe(false);
+    expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+  });
+
   it("switches the session beside the chief between transcript and terminal", async () => {
     const { user, ui } = await renderApp({ kind: "chief", id: 1 });
     await user.click(sidebar().getByRole("treeitem", { name: /Fix login bug/ }));
@@ -350,6 +399,10 @@ describe("chief page", () => {
     expect(screen.queryByRole("group", { name: /^Replying to/ })).not.toBeInTheDocument();
     await user.click(first!);
     expect(screen.getByRole("group", { name: /^Replying to/ })).toBeInTheDocument();
+    // Escape is the composer's key, and it takes the cursor a frame after Reply.
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Message the Chief of Staff" })).toHaveFocus(),
+    );
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: /^Replying to/ })).not.toBeInTheDocument();
   });

@@ -94,6 +94,8 @@ A **project** is a registered git repo. A **workspace** is a git worktree of a p
 | `POST /v1/projects/{id}/workspaces` | `{"base": "origin" or "head", "title": "optional"}` | 201 `Workspace` |
 | `PATCH /v1/workspaces/{id}` | `{"title": "..."}` | `Workspace`. A null or empty title clears it. |
 | `DELETE /v1/workspaces/{id}` | | 204. 409 if the worktree has uncommitted changes or an agent is running in it. Its exited agents and their approvals are forgotten with it. |
+| `GET /v1/workspaces/{id}/changes` | | `Changes`: the files that differ from the workspace's base (below) |
+| `GET /v1/workspaces/{id}/changes/diff?path=` | | `FileDiff`: one of those files with its diff. 400 without `path`; 404 for a file that isn't among the changes. |
 
 Errors are `{"error": "message"}`, and the message is written to be shown to the user as-is. Codes: 400 bad input, or git refused (not a repo, no `origin` remote, fetch failed); 404 unknown id; 409 conflict.
 
@@ -108,6 +110,27 @@ Errors are `{"error": "message"}`, and the message is written to be shown to the
 ```
 
 `base_branch` comes from `origin/HEAD` when there's a remote, otherwise from the main checkout's current branch.
+
+### Changes
+
+What a workspace changed, so a client can show a session's work without its terminal. The daemon reads git when asked: there is no event when a file changes, so clients read again when an agent there changes state, and on request. Both routes work over the tailnet for approved devices.
+
+- **Against what:** the fork point of the workspace with its base, `git merge-base HEAD <base_ref>`, so commits that landed on the base since, or were merged in from it, aren't counted as the workspace's own. Without that ref (it was deleted, say) it's the `base_commit` the workspace started from.
+- **What counts:** everything in the worktree that differs from that commit: committed, staged, unstaged, and new files git doesn't track yet (ignored files are left out). Renames are detected.
+- **Limits:** at most 500 files (`truncated` says the list was cut), and a diff stops at the last whole line under 256 KiB (`truncated` on the diff).
+- **The diff route** only reads a file the list names, so it can't be used to read anything else on the machine.
+
+```jsonc
+// Changes
+{"base": "3f2c…40 hex", "base_ref": "origin/main", "branch": "cos/lisbon",
+ "files": [/* ChangedFile, by path */], "added": 17, "removed": 7, "truncated": false}
+// ChangedFile. status: added, modified, deleted, renamed, or untracked (new, not in git yet).
+// added and removed are line counts, null for a binary file. old_path is set for a rename.
+{"path": "src/auth/sign-in.ts", "old_path": "src/auth/login.ts", "status": "renamed", "added": 1, "removed": 1}
+// FileDiff: a ChangedFile with its unified diff, as `git diff` prints it
+{"path": "src/auth/session.ts", "old_path": null, "status": "modified", "added": 7, "removed": 2,
+ "diff": "diff --git a/src/auth/session.ts b/src/auth/session.ts\n…", "truncated": false}
+```
 
 ### Events
 

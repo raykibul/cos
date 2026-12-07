@@ -6,6 +6,7 @@ import {
   decodeAttachment,
   uploadPath,
 } from "./attachments";
+import { type FileDiff, type WorkspaceChanges, decodeChanges, decodeFileDiff } from "./changes";
 import { DecodeError, page } from "./decode";
 import {
   type EnvAnswer,
@@ -189,6 +190,16 @@ export class DaemonClient {
 
   async removeWorkspace(id: number): Promise<void> {
     await this.request("DELETE", `/v1/workspaces/${id}`);
+  }
+
+  /** The files a workspace changed against its base, committed or not. */
+  workspaceChanges(id: number): Promise<WorkspaceChanges> {
+    return this.get(`/v1/workspaces/${id}/changes`, decodeChanges);
+  }
+
+  /** One changed file's diff. */
+  workspaceDiff(id: number, path: string): Promise<FileDiff> {
+    return this.get(`/v1/workspaces/${id}/changes/diff${query({ path })}`, decodeFileDiff);
   }
 
   // MARK: Agents

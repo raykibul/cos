@@ -109,6 +109,12 @@ export interface UiState {
   /** Whether an agent's page shows its terminal beside the conversation. */
   agentTerminal: boolean;
   /**
+   * Whether a session shows what its workspace changed: beside the
+   * conversation on its page, in its place beside the chief. A terminal takes
+   * that room, so opening either one closes the other.
+   */
+  changesOpen: boolean;
+  /**
    * Whether the sidebar shows: `auto` hides it in a narrow window, and ⌘B
    * (or the button in the tab bar) picks shown or hidden for good.
    */
@@ -240,6 +246,7 @@ export function createUiStore(initial: Partial<UiState> = {}) {
     sessionTerminal: false,
     focusSession: null,
     agentTerminal: false,
+    changesOpen: false,
     sidebar: "auto" as SidebarMode,
     saved: {},
     switcher: false,
@@ -361,10 +368,25 @@ export function createUiStore(initial: Partial<UiState> = {}) {
     },
     /** Shows the session beside the chief as its terminal, or as its transcript. */
     showSessionTerminal(open?: boolean) {
-      store.setState((s) => ({ sessionTerminal: open ?? !s.sessionTerminal }));
+      store.setState((s) => {
+        const on = open ?? !s.sessionTerminal;
+        return { sessionTerminal: on, changesOpen: on ? false : s.changesOpen };
+      });
     },
     toggleAgentTerminal(open?: boolean) {
-      store.setState((s) => ({ agentTerminal: open ?? !s.agentTerminal }));
+      store.setState((s) => {
+        const on = open ?? !s.agentTerminal;
+        return { agentTerminal: on, changesOpen: on ? false : s.changesOpen };
+      });
+    },
+    /** Shows or hides what a session's workspace changed; it takes the terminal's room. */
+    showChanges(open?: boolean) {
+      store.setState((s) => {
+        const on = open ?? !s.changesOpen;
+        return on
+          ? { changesOpen: true, sessionTerminal: false, agentTerminal: false }
+          : { changesOpen: false };
+      });
     },
     /** Shows the sidebar if it's hidden (given how narrow the window is), else hides it; the choice is kept. */
     toggleSidebar(narrow: boolean) {

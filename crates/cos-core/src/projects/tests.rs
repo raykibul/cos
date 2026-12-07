@@ -548,3 +548,120 @@ fn candidate_names_count_up_from_the_city() {
     assert_eq!(names, ["oslo", "oslo-v1", "oslo-v2"]);
     assert_eq!(candidate_names("oslo").count(), 1 + MAX_NAME_VERSION as usize);
 }
+
+/// A workspace from `repo`'s HEAD with one of each kind of change.
+async fn changed_workspace(fixture: &Fixture) -> Workspace {
+    let repo = fixture.repo();
+    std::fs::write(repo.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(repo.join("old-name.txt"), "a\nb\nc\nd\ne\nf\n").unwrap();
+    std::fs::write(repo.join("gone.txt"), "bye\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "files to change"]);
+    let project = fixture.add_repo().await;
+    let workspace = fixture
+        .projects
+        .create_workspace(project.id, Base::Head, None)
+        .await
+        .unwrap();
+
+    let dir = &workspace.path;
+    // Committed since the base.
+    std::fs::write(dir.join("notes.txt"), "one\n2\nthree\nfour\n").unwrap();
+    git(dir, &["mv", "old-name.txt", "new-name.txt"]);
+    git(dir, &["commit", "-q", "-am", "edit and rename"]);
+    // Not committed.
+    std::fs::remove_file(dir.join("gone.txt")).unwrap();
+    std::fs::write(dir.join("image.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+    git(dir, &["add", "image.bin"]);
+    // Not even added.
+    std::fs::write(dir.join("draft.txt"), "first\nsecond").unwrap();
+    workspace
+}
+
+#[tokio::test]
+async fn a_workspaces_changes_list_what_differs_from_its_base_committed_or_not() {
+    let fixture = Fixture::new();
+    let workspace = changed_workspace(&fixture).await;
+
+    let changes = fixture.projects.workspace_changes(workspace.id).await.unwrap();
+
+    assert_eq!(changes.base, workspace.base_commit);
+    assert_eq!(changes.branch, workspace.branch);
+    let rows: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.status, file.added, file.removed))
+        .collect();
+    use crate::ChangeStatus::*;
+    assert_eq!(
+        rows,
+        vec![
+            ("draft.txt", Untracked, Some(2), Some(0)),
+            ("gone.txt", Deleted, Some(0), Some(1)),
+            ("image.bin", Added, None, None),
+            ("new-name.txt", Renamed, Some(0), Some(0)),
+            ("notes.txt", Modified, Some(2), Some(1)),
+        ]
+    );
+    assert_eq!(changes.files[3].old_path.as_deref(), Some("old-name.txt"));
+    assert_eq!((changes.added, changes.removed, changes.truncated), (4, 2, false));
+}
+
+#[tokio::test]
+async fn a_changed_files_diff_is_read_and_nothing_else_can_be() {
+    let fixture = Fixture::new();
+    let workspace = changed_workspace(&fixture).await;
+    let projects = &fixture.projects;
+
+    let edited = projects.workspace_diff(workspace.id, "notes.txt").await.unwrap();
+    assert!(edited.diff.contains("-two\n+2\n"), "{}", edited.diff);
+    assert!(edited.diff.contains("+four\n"));
+    assert!(!edited.truncated);
+
+    // A file git doesn't track yet reads as all new.
+    let draft = projects.workspace_diff(workspace.id, "draft.txt").await.unwrap();
+    assert!(draft.diff.contains("+first\n+second"), "{}", draft.diff);
+
+    let renamed = projects
+        .workspace_diff(workspace.id, "new-name.txt")
+        .await
+        .unwrap();
+    assert!(
+        renamed.diff.contains("rename from old-name.txt"),
+        "{}",
+        renamed.diff
+    );
+
+    // Only the files that changed: not an unchanged one, nor a path that
+    // leaves the folder.
+    for path in ["first.txt", "../../repo/first.txt", "/etc/hosts", ""] {
+        let error = projects.workspace_diff(workspace.id, path).await.unwrap_err();
+        assert!(matches!(error, ProjectError::NotFound(_)), "{path}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn commits_merged_in_from_the_base_are_not_a_workspaces_own_changes() {
+    let fixture = Fixture::new();
+    let project = fixture.add_repo().await;
+    let workspace = fixture
+        .projects
+        .create_workspace(project.id, Base::Head, None)
+        .await
+        .unwrap();
+    std::fs::write(workspace.path.join("mine.txt"), "mine\n").unwrap();
+    git(&workspace.path, &["add", "mine.txt"]);
+    git(&workspace.path, &["commit", "-q", "-m", "mine"]);
+    // The base branch moves on, and the workspace merges it in.
+    let theirs = commit_file(&fixture.repo(), "theirs.txt");
+    git(
+        &workspace.path,
+        &["merge", "-q", "--no-edit", &workspace.base_ref],
+    );
+
+    let changes = fixture.projects.workspace_changes(workspace.id).await.unwrap();
+
+    assert_eq!(changes.base, theirs);
+    let paths: Vec<_> = changes.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, vec!["mine.txt"]);
+}

@@ -51,6 +51,8 @@ actor FakeCos: CosService {
     /// Keystrokes sent to each agent's terminal, for tests.
     private(set) var keys: [Int: [UInt8]] = [:]
     private var shellList: [Shell] = []
+    /// What each workspace changed against its base (FakeChanges.swift).
+    private var changes = FakeData.changes
     /// Open shell terminal streams, by shell.
     private var shellTerminals: [Int: [UUID: AsyncThrowingStream<TerminalEvent, Error>.Continuation]] = [:]
     private var nextId = 100
@@ -319,6 +321,29 @@ actor FakeCos: CosService {
         projectList[index].workspaces.removeAll { $0.id == id }
         agentList.removeAll { $0.workspaceId == id }
         emit("workspace.removed", ["workspace_id": .number(Double(id)), "project_id": .number(Double(projectList[index].id))])
+    }
+
+    func workspaceChanges(id: Int) async throws -> WorkspaceChanges {
+        try check("GET /v1/workspaces/\(id)/changes")
+        guard let workspace = projectList.flatMap(\.workspaces).first(where: { $0.id == id }) else {
+            throw CosError.notFound("unknown workspace \(id)")
+        }
+        return WorkspaceChanges(
+            base: workspace.baseCommit, baseRef: workspace.baseRef, branch: workspace.branch, files: (changes[id] ?? []).map(\.file)
+        )
+    }
+
+    func workspaceDiff(id: Int, path: String) async throws -> FileDiff {
+        try check("GET /v1/workspaces/\(id)/changes/diff?path=\(path)")
+        guard let change = changes[id]?.first(where: { $0.file.path == path }) else {
+            throw CosError.notFound("\(path) hasn't changed in workspace \(id)")
+        }
+        return FileDiff(file: change.file, diff: change.diff)
+    }
+
+    /// Replaces what a workspace changed, for tests.
+    func setChanges(_ workspaceId: Int, _ files: [(file: ChangedFile, diff: String)]) {
+        changes[workspaceId] = files
     }
 
     /// Workspaces whose folder has uncommitted changes: porto.

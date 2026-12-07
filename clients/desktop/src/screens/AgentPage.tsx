@@ -1,6 +1,7 @@
 import {
   ArrowUpRight,
   Bot,
+  GitCompareArrows,
   KeyRound,
   MessageSquare,
   MoreHorizontal,
@@ -20,6 +21,7 @@ import { useFocusOnOpen } from "../app/focus";
 import { offeredOptions } from "../domain/options";
 import { type PendingMessage, conversationItems } from "../domain/transcript";
 import { type Reply, quotePreview, quoteText, replyLabel, withReply } from "../domain/reply";
+import { ChangesView } from "../pages/changes/ChangesView";
 import { Conversation, type Speaker } from "../pages/chief/Conversation";
 import { QuickReplies } from "../pages/chief/QuickReplies";
 import { SplitDivider } from "../pages/chief/SplitDivider";
@@ -130,6 +132,17 @@ function AgentView({
   const terminalOnly = agent.role === "staff" || noTranscripts;
   // Logging in happens in the terminal, so it shows while Claude asks.
   const terminalOpen = terminalOnly || terminalWanted || agent.state === "needs_login";
+  // What its workspace changed: beside the conversation on its page, in its
+  // place beside the chief. The terminal comes first when both are asked for.
+  const changesWanted = useUi((s) => s.changesOpen);
+  const changesOf = terminalOnly ? null : agent.workspaceId;
+  const changesOpen = changesWanted && changesOf !== null && !terminalOpen;
+  const view: SessionView = terminalOpen ? "terminal" : changesOpen ? "changes" : "transcript";
+  const show = (next: SessionView) => {
+    if (next === "changes") return ui.showChanges(true);
+    ui.showChanges(false);
+    toggleTerminal(next === "terminal");
+  };
   useFocusOnOpen(input, !terminalOnly && !embedded);
   // Beside the chief, its message box takes the cursor when you open it
   // (after the chief's page has put it in its own).
@@ -233,7 +246,9 @@ function AgentView({
       <h2 className="min-w-0 truncate text-[13px] font-semibold text-ink">{agent.title}</h2>
       <StateBadge label={label} className="shrink-0" />
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
-        {terminalOnly ? null : <ViewSwitch terminal={terminalOpen} onChange={toggleTerminal} />}
+        {terminalOnly ? null : (
+          <ViewSwitch view={view} changes={changesOf !== null} onChange={show} />
+        )}
         {resumeInHeader ? (
           <IconButton
             icon={Play}
@@ -254,6 +269,16 @@ function AgentView({
     <PageHeader
       actions={
         <>
+          {changesOf !== null ? (
+            <IconButton
+              icon={GitCompareArrows}
+              label={changesOpen ? "Hide the changes" : "Show the changes"}
+              title={`${changesOpen ? "Hide" : "Show"} what this session changed`}
+              aria-pressed={changesOpen}
+              onClick={() => ui.showChanges(!changesOpen)}
+              className={cx("size-8", changesOpen && "bg-subtle-2 text-ink")}
+            />
+          ) : null}
           {terminalOnly ? null : (
             <IconButton
               icon={SquareTerminal}
@@ -362,6 +387,20 @@ function AgentView({
     );
   }
 
+  if (embedded && changesOpen && changesOf !== null) {
+    return (
+      <div className="@container flex min-h-0 flex-1 flex-col">
+        {header}
+        <ChangesView
+          key={changesOf}
+          workspaceId={changesOf}
+          stamp={agent.state}
+          live={agent.state === "working"}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1">
       <section className="@container flex min-w-0 flex-1 flex-col" aria-label="Conversation">
@@ -445,6 +484,36 @@ function AgentView({
         </div>
       </section>
 
+      {changesOpen && changesOf !== null ? <SplitDivider label="Resize the changes" /> : null}
+      {changesOpen && changesOf !== null ? (
+        <aside
+          aria-label="Changes"
+          className="flex w-[46%] max-w-full min-w-0 shrink-0 flex-col bg-page"
+        >
+          <div
+            data-tauri-drag-region
+            className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-4 text-[12.5px] select-none"
+          >
+            <GitCompareArrows className="size-4 text-ink-3" strokeWidth={1.8} aria-hidden />
+            <span className="font-medium text-ink">Changes</span>
+            {workspace ? (
+              <span className="truncate font-mono text-[12px] text-ink-3">{workspace.branch}</span>
+            ) : null}
+            <IconButton
+              icon={X}
+              label="Hide the changes"
+              className="ml-auto"
+              onClick={() => ui.showChanges(false)}
+            />
+          </div>
+          <ChangesView
+            key={changesOf}
+            workspaceId={changesOf}
+            stamp={agent.state}
+            live={agent.state === "working"}
+          />
+        </aside>
+      ) : null}
       {terminalOpen ? <SplitDivider label="Resize the agent's terminal" /> : null}
       {terminalOpen ? (
         <aside
@@ -752,33 +821,38 @@ function AgentFooter({ agent, cwd }: { agent: Agent; cwd: string | null }) {
   );
 }
 
+type SessionView = "transcript" | "changes" | "terminal";
+
 /**
- * Transcript or Terminal, for a session beside the chief. Ctrl-Shift-J flips
- * it from the chief's page.
+ * Transcript, Changes or Terminal, for a session beside the chief.
+ * Ctrl-Shift-J flips the terminal from the chief's page.
  */
 function ViewSwitch({
-  terminal,
+  view,
+  changes,
   onChange,
 }: {
-  terminal: boolean;
-  onChange: (terminal: boolean) => void;
+  view: SessionView;
+  /** Whether it has a workspace to show the changes of. */
+  changes: boolean;
+  onChange: (view: SessionView) => void;
 }) {
-  const option = (on: boolean, value: boolean, icon: typeof MessageSquare, label: string) => {
+  const option = (value: SessionView, icon: typeof MessageSquare, label: string, hint = "") => {
     const Icon = icon;
     return (
       <button
         type="button"
-        aria-pressed={on}
-        title={`Show its ${label.toLowerCase()} (Ctrl-Shift-J)`}
+        aria-pressed={view === value}
+        title={`Show its ${label.toLowerCase()}${hint}`}
         onClick={() => onChange(value)}
         className={cx(
           "flex h-6 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
-          on ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
+          view === value ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
         )}
       >
         <Icon className="size-3.5" strokeWidth={1.9} aria-hidden />
         {/* Icons only in a narrow pane, so the session's title keeps its room. */}
-        <span className="sr-only @min-[34rem]:not-sr-only">{label}</span>
+        <span className="sr-only @min-[38rem]:not-sr-only">{label}</span>
       </button>
     );
   };
@@ -788,8 +862,9 @@ function ViewSwitch({
       aria-label="Show the session as"
       className="mr-1 flex gap-0.5 rounded-lg bg-subtle p-0.5"
     >
-      {option(!terminal, false, MessageSquare, "Transcript")}
-      {option(terminal, true, SquareTerminal, "Terminal")}
+      {option("transcript", MessageSquare, "Transcript", " (Ctrl-Shift-J)")}
+      {changes ? option("changes", GitCompareArrows, "Changes") : null}
+      {option("terminal", SquareTerminal, "Terminal", " (Ctrl-Shift-J)")}
     </div>
   );
 }

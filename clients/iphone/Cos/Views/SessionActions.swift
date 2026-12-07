@@ -2,7 +2,7 @@ import CosKit
 import SwiftUI
 
 extension View {
-    /// A session row's long-press menu (Chat, Terminal, Details, New
+    /// A session row's long-press menu (Chat, Terminal, Details, Changes, New
     /// session and New shell in its folder, Remove session…) and the
     /// sheets it opens.
     func sessionActions(session: HostSession, agent: Agent) -> some View {
@@ -24,6 +24,9 @@ private struct SessionActions: ViewModifier {
                 Button("Chat", systemImage: "text.bubble") { navigator.open(.session(agentId: agent.id)) }
                 Button("Terminal", systemImage: "terminal") { navigator.open(.terminal(agentId: agent.id)) }
                 Button("Details", systemImage: "info.circle") { navigator.open(.agent(id: agent.id)) }
+                if let workspaceId = agent.workspaceId, agent.role != .staff {
+                    Button("Changes", systemImage: "plusminus") { navigator.open(.changes(workspaceId: workspaceId)) }
+                }
                 Divider()
                 SessionFolderActions(session: session, agent: agent, starting: $starting, removing: $removing) {
                     Task { error = await navigator.openShell(session: session, cwd: session.folder(ofAgent: agent), projectId: session.projectId(ofAgent: agent.id)) }
