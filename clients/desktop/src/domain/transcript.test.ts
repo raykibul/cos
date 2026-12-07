@@ -11,7 +11,10 @@ import {
   itemsForUpdate,
   mergeMessages,
   reconcilePending,
+  runSummary,
+  toolDetail,
   toolTitle,
+  turnParts,
   updateBody,
   updateCount,
 } from "./transcript";
@@ -192,5 +195,55 @@ describe("commands you ran in Claude's shell mode", () => {
       next: 1,
     });
     expect(reconcilePending(pending, messages)).toEqual([]);
+  });
+});
+
+describe("tool rows", () => {
+  const call = (n: number, name: string, summary = ""): TranscriptMessage => ({
+    n,
+    role: "assistant",
+    kind: "tool",
+    text: "",
+    tool: { name, summary, isError: false, agentId: null, output: null },
+    tsMs: n * 1000,
+    attachments: [],
+  });
+
+  it("picks the argument out of an input the daemon sent whole", () => {
+    expect(toolDetail("git status")).toBe("git status");
+    expect(toolDetail('{"agent_id":105,"message":"Run the \\"whole\\" suite\\nthen report"}')).toBe(
+      'Run the "whole" suite then report',
+    );
+    // Cut short inside the argument: the mark stays.
+    expect(toolDetail('{"code":"await tools.mcp__cos__agent_send({agent_id: 105, mess…')).toBe(
+      "await tools.mcp__cos__agent_send({agent_id: 105, mess…",
+    );
+    expect(toolDetail('{"agent_id":17}')).toBe('{"agent_id":17}');
+  });
+
+  it("folds four or more tool calls in a row, and leaves cards alone", () => {
+    const messages = [
+      said(1, "Looking."),
+      call(2, "Bash"),
+      call(3, "Bash"),
+      call(4, "Read"),
+      call(5, "mcp__cos__agent_spawn"),
+      call(6, "Bash"),
+      call(7, "Bash"),
+      call(8, "Bash"),
+      call(9, "Read"),
+      said(10, "Done."),
+    ];
+    const parts = turnParts(messages, (m) => m.tool?.name === "mcp__cos__agent_spawn");
+    expect(parts.map((p) => (p.type === "run" ? `run:${p.messages.length}` : p.message.n))).toEqual(
+      [1, 2, 3, 4, 5, "run:4", 10],
+    );
+  });
+
+  it("says what a run used, most used first", () => {
+    expect(runSummary([call(1, "Bash"), call(2, "Read"), call(3, "Bash")])).toBe("Bash 2, Read");
+    expect(runSummary([call(1, "Bash"), call(2, "Read"), call(3, "Edit"), call(4, "Grep")])).toBe(
+      "Bash, Read, Edit and more",
+    );
   });
 });

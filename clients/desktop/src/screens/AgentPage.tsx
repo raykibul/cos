@@ -17,9 +17,11 @@ import { type Agent, type Approval, workspaceName } from "../api/models";
 import type { InboxItem } from "../api/staff";
 import { useApp, useCanChange, useCos, useUi } from "../app/context";
 import { useFocusOnOpen } from "../app/focus";
+import { offeredOptions } from "../domain/options";
 import { type PendingMessage, conversationItems } from "../domain/transcript";
 import { type Reply, quotePreview, quoteText, replyLabel, withReply } from "../domain/reply";
 import { Conversation, type Speaker } from "../pages/chief/Conversation";
+import { QuickReplies } from "../pages/chief/QuickReplies";
 import { SplitDivider } from "../pages/chief/SplitDivider";
 import { ChatComposer } from "../ui/ChatComposer";
 import { useDraftFiles } from "../ui/draftFiles";
@@ -170,6 +172,15 @@ function AgentView({
   const loading = !transcript?.loaded && items.length === 0;
   const sending = pending.some((p) => p.state === "sending");
   const blocked = composerBlock(agent.state);
+  // The conversation has Resume above its composer; the header keeps it
+  // where the terminal is all the page shows.
+  const resumeInHeader =
+    canResume(agent.state) && (terminalOnly || (embedded !== undefined && terminalOpen));
+  // Numbered choices Claude ended on, offered as buttons once it's free.
+  const options = useMemo(
+    () => (agent.state === "idle" ? offeredOptions(items) : null),
+    [agent.state, items],
+  );
 
   const act = (kind: "stop" | "resume") => {
     setBusy(kind);
@@ -223,7 +234,7 @@ function AgentView({
       <StateBadge label={label} className="shrink-0" />
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
         {terminalOnly ? null : <ViewSwitch terminal={terminalOpen} onChange={toggleTerminal} />}
-        {canResume(agent.state) ? (
+        {resumeInHeader ? (
           <IconButton
             icon={Play}
             label="Resume"
@@ -274,7 +285,7 @@ function AgentView({
               Remove
             </Button>
           ) : null}
-          {canResume(agent.state) ? (
+          {resumeInHeader ? (
             <Button
               variant="primary"
               icon={Play}
@@ -392,6 +403,22 @@ function AgentView({
             <LoginBanner agent={agent} where="on the right" />
           ) : null}
           {approval ? <ApprovalBanner approval={approval} /> : null}
+          {canResume(agent.state) ? (
+            <StoppedBanner
+              agent={agent}
+              busy={busy === "resume"}
+              disabled={!canChange}
+              onResume={() => act("resume")}
+            />
+          ) : null}
+          <QuickReplies
+            options={options}
+            disabled={!canChange}
+            onPick={(text) => {
+              setJumps((n) => n + 1);
+              void cos.messageAgent(agent.id, text);
+            }}
+          />
           <ChatComposer
             ref={input}
             label={`Message ${agent.title}`}
@@ -485,7 +512,7 @@ function composerBlock(state: Agent["state"]): string | null {
       return "Log in to Claude first";
     case "exited":
     case "interrupted":
-      return "It stopped. Resume it to send a message";
+      return "Resume it to send a message";
     default:
       return null;
   }
@@ -596,6 +623,51 @@ export function LoginHint({ agent, here }: { agent: Agent; here?: string }) {
   );
 }
 
+/**
+ * The session stopped: how it ended, and Resume right where you'd type, so
+ * you needn't look for it in the header.
+ */
+function StoppedBanner({
+  agent,
+  busy,
+  disabled,
+  onResume,
+}: {
+  agent: Agent;
+  busy: boolean;
+  disabled: boolean;
+  onResume: () => void;
+}) {
+  const how =
+    agent.state === "interrupted"
+      ? "It was interrupted"
+      : agent.exitCode !== null && agent.exitCode !== 0
+        ? `Claude exited with code ${agent.exitCode}`
+        : "Claude exited";
+  return (
+    <Banner icon={Square} tone="neutral" label="Stopped">
+      <div className="min-w-0 flex-1">
+        <p className="text-[13.5px] font-medium text-ink">This session stopped</p>
+        <p className="mt-0.5 text-[12.5px] text-ink-2">
+          {how}.{" "}
+          {agent.sessionId
+            ? "Resume starts Claude again on this conversation."
+            : "It has no Claude session to resume."}
+        </p>
+      </div>
+      <Button
+        variant="primary"
+        icon={Play}
+        busy={busy}
+        disabled={disabled || !agent.sessionId}
+        onClick={onResume}
+      >
+        Resume
+      </Button>
+    </Banner>
+  );
+}
+
 export function ApprovalBanner({ approval }: { approval: Approval }) {
   const why = routeExplanation(approval);
   return (
@@ -618,16 +690,19 @@ export function ApprovalBanner({ approval }: { approval: Approval }) {
 function Banner({
   icon: Icon,
   tone,
+  label = "Waiting",
   children,
 }: {
   icon: typeof Bot;
   tone: "accent" | "neutral";
+  /** What the region is called. */
+  label?: string;
   children: React.ReactNode;
 }) {
   return (
     <div
       role="region"
-      aria-label="Waiting"
+      aria-label={label}
       className={cx(
         "flex items-center gap-3.5 rounded-xl border px-4 py-3 animate-fade-in",
         tone === "accent" ? "border-accent/30 bg-accent/8" : "border-line bg-subtle/70",

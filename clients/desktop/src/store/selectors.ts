@@ -1,7 +1,15 @@
 // Lookups over the store's state. Pure functions, so components and tests
 // share them.
 
-import type { Agent, AgentState, Approval, Device, Project, Workspace } from "../api/models";
+import {
+  type Agent,
+  type AgentState,
+  type Approval,
+  type Device,
+  type Project,
+  type Workspace,
+  workspaceName,
+} from "../api/models";
 import { CLAUDE_CONFIG_DIR, accountOf, sortedNames } from "../api/env";
 import type { Page } from "../app/ui";
 import { isForYou } from "../domain/approvals";
@@ -112,6 +120,67 @@ export function sessionGroups(agents: Agent[], project: Project): SessionGroup[]
     .filter((g) => g.agents.length > 0);
   const newest = (g: SessionGroup) => g.agents[0]!.startedMs;
   return groups.sort((a, b) => newest(b) - newest(a) || b.workspace.id - a.workspace.id);
+}
+
+/** Where a session stands, which the sidebar sorts it by. */
+export type SessionStage = "attention" | "working" | "ready" | "stopped";
+
+export function sessionStage(state: AgentState): SessionStage {
+  switch (state) {
+    case "waiting_approval":
+    case "needs_trust":
+    case "needs_login":
+      return "attention";
+    case "working":
+    case "starting":
+      return "working";
+    case "exited":
+    case "interrupted":
+      return "stopped";
+    default:
+      return "ready";
+  }
+}
+
+/** A session in the sidebar, with the folder it works in. */
+export interface SessionEntry {
+  agent: Agent;
+  group: SessionGroup;
+  /** Which shared folder it is in, counting the folders more than one session shares; null when alone. */
+  shared: number | null;
+}
+
+export interface SessionSection {
+  stage: SessionStage;
+  entries: SessionEntry[];
+}
+
+const stageOrder: SessionStage[] = ["attention", "working", "ready", "stopped"];
+
+/**
+ * A project's sessions by where they stand: the ones waiting on you, then
+ * working, ready, and stopped. Inside a section the newest start comes first.
+ * `query` keeps the sessions whose title or folder has every word of it.
+ */
+export function sessionSections(agents: Agent[], project: Project, query = ""): SessionSection[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const entries: SessionEntry[] = [];
+  let sharedFolders = 0;
+  for (const group of sessionGroups(agents, project)) {
+    const shared = group.agents.length > 1 ? sharedFolders++ : null;
+    const folder = `${workspaceName(group.workspace)} ${group.workspace.branch}`.toLowerCase();
+    for (const agent of group.agents) {
+      const text = `${agent.title.toLowerCase()} ${folder}`;
+      if (words.every((word) => text.includes(word))) entries.push({ agent, group, shared });
+    }
+  }
+  entries.sort((a, b) => b.agent.startedMs - a.agent.startedMs || b.agent.id - a.agent.id);
+  return stageOrder
+    .map((stage) => ({
+      stage,
+      entries: entries.filter((e) => sessionStage(e.agent.state) === stage),
+    }))
+    .filter((section) => section.entries.length > 0);
 }
 
 /** The chief's runtime agent, once it has started. */
@@ -345,6 +414,11 @@ export function shownProject(
 ): Project | undefined {
   const id = projectOfPage(s, page) ?? remembered;
   return (id !== null ? project(s, id) : undefined) ?? s.projects[0];
+}
+
+/** How many sessions finished a turn and sit ready for you (chiefs aside). */
+export function readyCount(s: DaemonState): number {
+  return s.agents.filter((a) => a.role === "user" && a.state === "idle").length;
 }
 
 /** How many agents are working right now, chiefs included. */

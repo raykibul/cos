@@ -199,6 +199,84 @@ export function toolTitle(name: string): string {
 /** cos's `agent_spawn`: the chief started a session. */
 export const SPAWN_TOOL = "mcp__cos__agent_spawn";
 
+/** cos's `agent_send`: the chief gave a session a message. */
+export const SEND_TOOL = "mcp__cos__agent_send";
+
+/** The arguments worth showing, in the order a row prefers them. */
+const DETAIL_KEYS = ["message", "code", "command", "prompt", "query", "description", "title"];
+
+/**
+ * A tool row's detail. The daemon sends the tool's main argument; for a tool
+ * it doesn't know, an older one sends the whole input as JSON, cut short. This
+ * picks the argument out of that, so a row reads "run the suite", not
+ * `{"agent_id":7,"message":"run the suite"}`.
+ */
+export function toolDetail(summary: string): string {
+  if (!summary.startsWith("{")) return summary;
+  for (const key of DETAIL_KEYS) {
+    const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(summary);
+    if (!match) continue;
+    const text = match[1]!
+      .replace(/\\[nrt]/g, " ")
+      .replace(/\\(["\\/])/g, "$1")
+      .replace(/\\?…?$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    // Cut inside this argument: keep the mark that says so.
+    const cut = summary.endsWith("…") && match.index + match[0].length >= summary.length - 1;
+    if (text) return cut ? `${text}…` : text;
+  }
+  return summary;
+}
+
+/** A stretch of a turn: something said, a card, or tool calls in a row. */
+export type TurnPart =
+  | { type: "message"; message: TranscriptMessage }
+  | { type: "run"; key: number; messages: TranscriptMessage[] };
+
+/** From this many tool calls in a row, a turn folds them into one line. */
+export const RUN_FOLDS_FROM = 4;
+
+/**
+ * A turn's messages with long stretches of tool calls gathered, so thirty
+ * commands read as one line you can open. `card` says which tool calls stand
+ * alone (a session the chief started or messaged).
+ */
+export function turnParts(
+  messages: TranscriptMessage[],
+  card: (message: TranscriptMessage) => boolean = () => false,
+): TurnPart[] {
+  const parts: TurnPart[] = [];
+  let run: TranscriptMessage[] = [];
+  const flush = () => {
+    if (run.length >= RUN_FOLDS_FROM) parts.push({ type: "run", key: run[0]!.n, messages: run });
+    else for (const message of run) parts.push({ type: "message", message });
+    run = [];
+  };
+  for (const message of messages) {
+    if (message.kind === "tool" && !card(message)) {
+      run.push(message);
+    } else {
+      flush();
+      parts.push({ type: "message", message });
+    }
+  }
+  flush();
+  return parts;
+}
+
+/** "Bash 7, Read 2": what a run of tool calls used, most used first. */
+export function runSummary(messages: TranscriptMessage[]): string {
+  const counts = new Map<string, number>();
+  for (const message of messages) {
+    const name = toolTitle(message.tool?.name ?? "tool");
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const sorted = [...counts].sort((a, b) => b[1] - a[1]);
+  const shown = sorted.slice(0, 3).map(([name, count]) => (count > 1 ? `${name} ${count}` : name));
+  return sorted.length > 3 ? `${shown.join(", ")} and more` : shown.join(", ");
+}
+
 /** Whether a tool is one of cos's own, which the chief uses to coordinate. */
 export function isCosTool(name: string): boolean {
   return name.startsWith("mcp__cos__");

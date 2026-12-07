@@ -86,26 +86,62 @@ describe("sidebar", () => {
   it("shows the project's sessions, one row each, with no workspace rows", async () => {
     await renderApp({ kind: "chief", id: 1 });
     expect(sidebar().getByRole("heading", { name: "cos" })).toBeInTheDocument();
+    // The ones waiting on you, then working, ready and stopped.
     expect(sessionNames()).toEqual([
       "Check the docs for broken links",
       "Try the new parser",
-      "Write the release notes",
-      "Bump dependencies",
       "Add left-pad to the formatter",
       "Fix login bug",
+      "Write the release notes",
+      "Bump dependencies",
     ]);
     expect(sidebar().queryByRole("button", { name: /^porto/ })).toBeNull();
     expect(sidebar().queryByText("opal-app")).not.toBeInTheDocument();
   });
 
-  it("joins sessions that share a folder, and names it in the tooltip", async () => {
+  it("sorts sessions by where they stand, and names the folder each works in", async () => {
     await renderApp({ kind: "chief", id: 1 });
-    const lisbon = sidebar().getByRole("group", { name: "2 sessions in Fix the login flow" });
-    expect(within(lisbon).getAllByRole("treeitem")).toHaveLength(2);
-    expect(sidebar().getByRole("treeitem", { name: /^Fix login bug/ })).toHaveAttribute(
+    const needs = sidebar().getByRole("group", { name: "Needs you, 3 sessions" });
+    expect(within(needs).getAllByRole("treeitem")).toHaveLength(3);
+    const working = sidebar().getByRole("group", { name: "Working, 1 session" });
+    const row = within(working).getByRole("treeitem", { name: /^Fix login bug/ });
+    // Its folder, and what Claude last said while it works.
+    expect(row).toHaveTextContent("Fix the login flow · Sessions were expiring");
+    expect(row).toHaveAttribute(
       "title",
       expect.stringContaining("Shares Fix the login flow with Add left-pad to the formatter"),
     );
+    // A session waiting for an answer shows what it asks to do.
+    expect(
+      within(needs).getByRole("treeitem", { name: /^Add left-pad to the formatter/ }),
+    ).toHaveTextContent("npm install left-pad --save");
+  });
+
+  it("folds the stopped sessions away, and keeps that choice", async () => {
+    const { user } = await renderApp({ kind: "chief", id: 1 });
+    const stopped = () => sidebar().getByRole("button", { name: "Stopped, 1 session" });
+    expect(stopped()).toHaveAttribute("aria-expanded", "true");
+    expect(sidebar().getByRole("treeitem", { name: /^Bump dependencies/ })).toHaveTextContent(
+      /exited/,
+    );
+    await user.click(stopped());
+    expect(stopped()).toHaveAttribute("aria-expanded", "false");
+    expect(sidebar().queryByRole("treeitem", { name: /^Bump dependencies/ })).toBeNull();
+    expect(window.localStorage.getItem("cos.sidebar.stopped")).toBe("hidden");
+    await user.click(stopped());
+    expect(window.localStorage.getItem("cos.sidebar.stopped")).toBeNull();
+  });
+
+  it("filters the sessions by title or folder", async () => {
+    const { user } = await renderApp({ kind: "chief", id: 1 });
+    const filter = sidebar().getByRole("searchbox", { name: "Filter sessions" });
+    await user.type(filter, "login flow");
+    expect(sessionNames()).toEqual(["Add left-pad to the formatter", "Fix login bug"]);
+    await user.clear(filter);
+    await user.type(filter, "zzz");
+    expect(sidebar().getByText('No session matches "zzz".')).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(sessionNames()).toHaveLength(6);
   });
 
   it("shows the project of the page you're on, and keeps it on pages outside one", async () => {
@@ -501,6 +537,16 @@ describe("sessions the chief started", () => {
     ).toBeInTheDocument();
     await user.click(side.getByRole("button", { name: "Close the session" }));
     expect(screen.queryByRole("complementary", { name: "Session beside the chat" })).toBeNull();
+  });
+
+  it("shows a message it gave a session as a card that opens it beside the chat", async () => {
+    const { user, ui } = await renderApp({ kind: "chief", id: 1 });
+    const log = within(screen.getByRole("log"));
+    const card = log.getByRole("button", { name: /^Messaged Fix login bug/ });
+    expect(card).toHaveTextContent("run the whole suite before I call it ready");
+    expect(card).not.toHaveTextContent("agent 7:");
+    await user.click(card);
+    expect(ui.store.getState().chiefSession).toBe(7);
   });
 
   it("opens a session in a tab from its card", async () => {
