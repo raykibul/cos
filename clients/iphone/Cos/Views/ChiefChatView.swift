@@ -69,6 +69,10 @@ struct ChiefChatView: View {
             Composer(chat: chat, focused: $composing)
                 .background(Palette.page.ignoresSafeArea(edges: .bottom))
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            let live = session.liveSessions(inProject: projectId)
+            if !live.isEmpty { SessionStrip(session: session, agents: live) }
+        }
         .navigationBarTitleDisplayMode(.inline)
         // An opaque bar, as a chat app has: the title is unreadable over bubbles.
         .toolbarBackground(Palette.page, for: .navigationBar)
@@ -384,7 +388,10 @@ struct ChatRowView: View {
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
             }
         case .tool(let message):
-            toolRow(message.tool ?? ToolCall(name: "tool"))
+            ToolRow(chat: chat, tool: message.tool ?? ToolCall(name: "tool"))
+                .padding(.trailing, 48)
+        case .steps(let messages):
+            StepsRow(chat: chat, messages: messages)
         case .spawned(let message, let tool):
             SpawnedCard(tool: tool, agent: chat.spawnedAgent(tool), time: message.tsMs)
         case .task(let message, let note):
@@ -408,42 +415,6 @@ struct ChatRowView: View {
             }
             .font(.caption)
         }
-    }
-
-    private func toolRow(_ tool: ToolCall) -> some View {
-        let detail = chat.detail(of: tool)
-        return Button {
-            withAnimation(.snappy) { expanded.toggle() }
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 7) {
-                    Image(systemName: tool.isCosTool ? "star" : symbol(for: tool.name))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(tool.isCosTool ? Palette.amber : Palette.ink3)
-                    Text(tool.title)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(tool.isError ? Palette.red : Palette.ink2)
-                    if !detail.isEmpty, !expanded {
-                        Text(detail)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Palette.ink3)
-                            .lineLimit(1)
-                    }
-                    if tool.isError {
-                        Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(Palette.red)
-                    }
-                }
-                if expanded, !detail.isEmpty {
-                    CodeBox(text: detail)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Palette.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.trailing, 48)
     }
 
     private func updatesRow(_ message: TranscriptMessage, count: Int) -> some View {
@@ -476,18 +447,6 @@ struct ChatRowView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
-    }
-
-    private func symbol(for tool: String) -> String {
-        switch tool {
-        case "Bash": "terminal"
-        case "Read": "doc.text"
-        case "Edit", "Write", "MultiEdit": "pencil"
-        case "Grep", "Glob": "magnifyingglass"
-        case "WebFetch", "WebSearch": "globe"
-        case "Task", "Agent": "person.2"
-        default: "wrench.and.screwdriver"
-        }
     }
 }
 
@@ -549,6 +508,7 @@ struct WaitingMessage: View {
     @Environment(Navigator.self) private var navigator
     @State private var busy = false
     @State private var error: String?
+    @State private var details: Approval?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -585,6 +545,17 @@ struct WaitingMessage: View {
             if let approval {
                 action("Allow", bold: true) { try await session.decide(approval, .allow) }
                 action("Deny") { try await session.decide(approval, .deny) }
+                Divider()
+                Button {
+                    details = approval
+                } label: {
+                    Text("Details, or deny with a note")
+                        .font(.body)
+                        .foregroundStyle(Palette.claude)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             } else if agent.state == .needsTrust {
                 action("Trust folder", bold: true) { try await session.trust(agentId: agent.id) }
             }
@@ -605,6 +576,9 @@ struct WaitingMessage: View {
         .disabled(busy)
         .padding(.trailing, 44)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(item: $details) { approval in
+            ApprovalSheet(session: session, approval: approval)
+        }
     }
 
     private func action(_ title: String, bold: Bool = false, _ work: @escaping @MainActor () async throws -> Void) -> some View {
@@ -669,6 +643,11 @@ struct Composer: View {
                 }
                 .accessibilityLabel("Attached files")
             }
+            if let options = chat.offeredOptions, chat.draft.isEmpty, chat.replyingTo == nil {
+                QuickReplies(options: options) { option in
+                    Task { await chat.pick(option) }
+                }
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Photos", systemImage: "photo.on.rectangle") { choosingPhotos = true }
@@ -687,17 +666,32 @@ struct Composer: View {
                     .padding(.vertical, 8)
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Palette.line, lineWidth: 0.5))
-                Button {
-                    Task { await chat.send() }
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(chat.canSend ? Palette.claude : Palette.ink3.opacity(0.5), in: Circle())
+                if chat.canInterrupt {
+                    // Mid-turn with nothing typed: the button stops the turn.
+                    Button {
+                        Task { await chat.interrupt() }
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Palette.ink, in: Circle())
+                    }
+                    .accessibilityLabel("Stop this turn")
+                    .accessibilityHint("Presses esc in its terminal. The session keeps running.")
+                } else {
+                    Button {
+                        Task { await chat.send() }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(chat.canSend ? Palette.claude : Palette.ink3.opacity(0.5), in: Circle())
+                    }
+                    .disabled(!chat.canSend)
+                    .accessibilityLabel("Send")
                 }
-                .disabled(!chat.canSend)
-                .accessibilityLabel("Send")
             }
             .padding(.horizontal, 10)
         }

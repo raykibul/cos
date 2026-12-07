@@ -3,7 +3,8 @@ import Foundation
 
 /// What the fake workspaces changed. Lisbon, where the timeout fix happens,
 /// has a file of each kind: one edited, one new, one renamed, one deleted,
-/// and a screenshot git can't diff. The others have changed nothing yet.
+/// and a screenshot git can't diff. Porto has one edit, and the others have
+/// changed nothing yet.
 extension FakeData {
     static let changes: [Int: [(file: ChangedFile, diff: String)]] = [
         3: [
@@ -13,7 +14,24 @@ extension FakeData {
             (ChangedFile(path: "src/auth/session.ts", status: .modified, added: 7, removed: 2), session),
             (ChangedFile(path: "src/auth/sign-in.ts", oldPath: "src/auth/login.ts", status: .renamed, added: 1, removed: 1), renamed),
         ],
+        4: [
+            (ChangedFile(path: "src/format.ts", status: .modified, added: 2, removed: 1), format),
+        ],
     ]
+
+    private static let format = """
+        diff --git a/src/format.ts b/src/format.ts
+        index 71c0a3e..b92d6f4 100644
+        --- a/src/format.ts
+        +++ b/src/format.ts
+        @@ -1,4 +1,5 @@
+        -// Pads a column to `width` with spaces.
+        +// Pads a column to `width`.
+        +// TODO: use left-pad here, in the table and in the gutter.
+         export function pad(text: string, width: number): string {
+           return " ".repeat(Math.max(0, width - text.length)) + text;
+         }
+        """
 
     private static let session = """
         diff --git a/src/auth/session.ts b/src/auth/session.ts

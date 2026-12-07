@@ -68,6 +68,7 @@ final class HostSession {
     /// What already waited on you when the lists first loaded, and what was
     /// reported since; `nil` until then.
     @ObservationIgnored private var seenWaiting: Set<String>?
+    @ObservationIgnored private var viewed: [Int: ViewedFiles] = [:]
 
     private enum Refresh: CaseIterable {
         case projects, agents, approvals, staffs
@@ -226,6 +227,40 @@ final class HostSession {
 
     var waitingCount: Int { waiting.count }
 
+    /// The sessions working right now on this host, the most recently
+    /// active first, without the Chiefs of Staff (their rows say "typing…").
+    var runningSessions: [Agent] {
+        agents.filter { $0.role != .staff && $0.state.isBusy }
+            .sorted { ($0.lastActivityMs ?? $0.startedMs) > ($1.lastActivityMs ?? $1.startedMs) }
+    }
+
+    /// A project's sessions worth a glance from its chief's chat: the ones
+    /// that need you first, then the ones working.
+    func liveSessions(inProject id: Int) -> [Agent] {
+        let sessions = agents(inProject: id)
+        return sessions.filter { needsYou($0) } + sessions.filter { !needsYou($0) && $0.state.isBusy }
+    }
+
+    /// The agent waits on an approval, a trust dialog or a login.
+    func needsYou(_ agent: Agent) -> Bool {
+        agent.state.needsYou || pendingApproval(forAgent: agent.id)?.isForYou == true
+    }
+
+    /// The session to ask about a workspace's changes: its newest one
+    /// that is alive, else its newest.
+    func sessionToAsk(inWorkspace id: Int) -> Agent? {
+        let sessions = agents(inWorkspace: id)
+        return sessions.first { $0.state.isAlive } ?? sessions.first
+    }
+
+    /// Which of a workspace's changed files you have looked at, on this phone.
+    func viewedFiles(workspaceId: Int) -> ViewedFiles {
+        if let marks = viewed[workspaceId] { return marks }
+        let marks = ViewedFiles(hostId: host.id, workspaceId: workspaceId)
+        viewed[workspaceId] = marks
+        return marks
+    }
+
     private func noticeWaiting() {
         guard hasLoaded else { return }
         let items = waiting
@@ -306,13 +341,16 @@ final class HostSession {
     // for the event, then refreshes what else it may have touched. They
     // throw `CosError`s whose descriptions can be shown as-is.
 
-    func decide(_ approval: Approval, _ decision: ApprovalDecision) async throws {
+    /// Answers an approval. A `message` goes to Claude with a denial: what
+    /// to do instead.
+    func decide(_ approval: Approval, _ decision: ApprovalDecision, message: String? = nil) async throws {
         defer {
             request(.approvals)
             request(.agents)
         }
         do {
-            _ = try await service.decide(approvalId: approval.id, decision, message: nil)
+            let note = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await service.decide(approvalId: approval.id, decision, message: note?.isEmpty == false ? note : nil)
             approvals.removeAll { $0.id == approval.id }
         } catch CosError.conflict(let message) {
             // Already answered, in the terminal say: it's gone either way.
@@ -343,6 +381,16 @@ final class HostSession {
 
     func stopAgent(id: Int) async throws {
         try await service.stopAgent(id: id)
+        request(.agents)
+    }
+
+    /// Presses Esc in an agent's terminal, which interrupts Claude's turn
+    /// and leaves the session running.
+    func interrupt(agentId: Int) async throws {
+        guard let control = service as? any TerminalControl else {
+            throw CosError.http(status: 501, message: "This host can't be interrupted from here. Open its terminal and press esc.")
+        }
+        try await control.sendKeys(agentId: agentId, [0x1B])
         request(.agents)
     }
 
@@ -479,6 +527,23 @@ enum WaitingItem: Identifiable, Equatable, Sendable {
         case .trust(let agent): "trust-\(agent.id)"
         case .login(let agent): "login-\(agent.id)"
         }
+    }
+}
+
+extension [WaitingItem] {
+    /// "1 approval · 1 trust dialog · 2 logins".
+    var summary: String {
+        var counts: [(String, String, Int)] = [
+            ("approval", "approvals", 0), ("trust dialog", "trust dialogs", 0), ("login", "logins", 0),
+        ]
+        for item in self {
+            switch item {
+            case .approval: counts[0].2 += 1
+            case .trust: counts[1].2 += 1
+            case .login: counts[2].2 += 1
+            }
+        }
+        return counts.filter { $0.2 > 0 }.map { "\($0.2) \($0.2 == 1 ? $0.0 : $0.1)" }.joined(separator: " · ")
     }
 }
 

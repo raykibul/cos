@@ -19,6 +19,8 @@ struct SessionChatView: View {
     @State private var starting = false
     @State private var removing = false
     @State private var error: String?
+    /// What its workspace changed, for the bar over the composer.
+    @State private var changes: ChangesModel?
 
     init(session: HostSession, agentId: Int) {
         self.session = session
@@ -27,8 +29,49 @@ struct SessionChatView: View {
     }
 
     var body: some View {
+        conversation
+            .confirmationDialog("Stop this session?", isPresented: $confirmStop, titleVisibility: .visible) {
+                Button("Stop", role: .destructive) { perform { try await session.stopAgent(id: agentId) } }
+            } message: {
+                Text("Claude stops. A message from here resumes it.")
+            }
+            .alert("Couldn't do that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? "")
+            }
+            .background {
+                if let agent = chat.agent { Color.clear.sessionSheets(session: session, agent: agent, starting: $starting, removing: $removing) }
+            }
+            .task { await chat.load() }
+            .task { await chat.keepInSync() }
+            .task(id: chat.agent?.workspaceId) { await followChanges() }
+            .onChange(of: chat.agent?.state) { old, new in
+                if new == .idle, old != .idle { Task { await chat.agentWentIdle() } }
+                reloadChanges()
+            }
+            // Each tool call may have changed a file.
+            .onChange(of: chat.messages.count) { reloadChanges() }
+            .onAppear { takeDraft() }
+            .onChange(of: navigator.drafts[agentId]) { takeDraft() }
+            .onChange(of: session.connects) {
+                Task { await chat.read() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await chat.read() } }
+            }
+            .onChange(of: session.transcriptTicks[agentId]) {
+                Task { await chat.read() }
+            }
+            .onChange(of: chat.replyingTo) { _, reply in
+                if reply != nil { composing = true }
+            }
+    }
+
+    /// The chat itself: its rows, the composer under them and its bar.
+    private var conversation: some View {
         let agent = chat.agent
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 if chat.rows.isEmpty && !chat.isLoading {
                     EmptySession(agent: agent) { navigator.open(.terminal(agentId: agentId)) }
@@ -67,8 +110,14 @@ struct SessionChatView: View {
         .animation(.easeOut(duration: 0.2), value: chat.isTyping)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if agent != nil {
-                Composer(chat: chat, focused: $composing)
-                    .background(Palette.page.ignoresSafeArea(edges: .bottom))
+                VStack(spacing: 0) {
+                    if let changes, let list = changes.changes, let label = changes.changedLabel {
+                        ChangesBar(changes: list, label: label) { navigator.open(.changes(workspaceId: changes.workspaceId)) }
+                            .padding(.top, 7)
+                    }
+                    Composer(chat: chat, focused: $composing)
+                }
+                .background(Palette.page.ignoresSafeArea(edges: .bottom))
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -90,36 +139,6 @@ struct SessionChatView: View {
             }
         }
         .toolbar(.hidden, for: .tabBar)
-        .confirmationDialog("Stop this session?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Stop", role: .destructive) { perform { try await session.stopAgent(id: agentId) } }
-        } message: {
-            Text("Claude stops. A message from here resumes it.")
-        }
-        .alert("Couldn't do that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(error ?? "")
-        }
-        .background {
-            if let agent { Color.clear.sessionSheets(session: session, agent: agent, starting: $starting, removing: $removing) }
-        }
-        .task { await chat.load() }
-        .task { await chat.keepInSync() }
-        .onChange(of: chat.agent?.state) { old, new in
-            if new == .idle, old != .idle { Task { await chat.agentWentIdle() } }
-        }
-        .onChange(of: session.connects) {
-            Task { await chat.read() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await chat.read() } }
-        }
-        .onChange(of: session.transcriptTicks[agentId]) {
-            Task { await chat.read() }
-        }
-        .onChange(of: chat.replyingTo) { _, reply in
-            if reply != nil { composing = true }
-        }
     }
 
     private func menu(_ agent: Agent?) -> some View {
@@ -148,6 +167,32 @@ struct SessionChatView: View {
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
+    }
+
+    /// A session in a workspace of its own has changes to show; a chief
+    /// works in the project's root.
+    private func followChanges() async {
+        let workspaceId: Int? = chat.agent?.role == .staff ? nil : chat.agent?.workspaceId
+        guard let workspaceId, session.workspace(id: workspaceId) != nil else {
+            changes = nil
+            return
+        }
+        let model = ChangesModel(workspaceId: workspaceId, session: session)
+        changes = model
+        await model.load()
+    }
+
+    private func reloadChanges() {
+        let model = changes
+        Task { await model?.load() }
+    }
+
+    /// A question about a line of its changes, put in the composer.
+    private func takeDraft() {
+        guard let text = navigator.drafts[agentId] else { return }
+        navigator.drafts[agentId] = nil
+        chat.draft = text
+        composing = true
     }
 
     /// "typing…" while it works, else its state and where it works.

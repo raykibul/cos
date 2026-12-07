@@ -109,6 +109,8 @@ enum ChatRow: Identifiable, Equatable {
     case updates(TranscriptMessage, count: Int)
     /// What a `!` command you ran in Claude's shell mode printed, under it.
     case shellOutput(TranscriptMessage, ToolCall)
+    /// A run of tool calls, folded into one row that opens to them.
+    case steps([TranscriptMessage])
     case pending(PendingMessage)
 
     var id: String {
@@ -116,6 +118,7 @@ enum ChatRow: Identifiable, Equatable {
         case .user(let message, _), .fromChief(let message, _), .reply(let message), .tool(let message), .spawned(let message, _),
             .task(let message, _), .updates(let message, _), .shellOutput(let message, _):
             "m\(message.n)"
+        case .steps(let messages): "s\(messages.first?.n ?? 0)"
         case .pending(let pending): "p\(pending.id)"
         }
     }
@@ -526,8 +529,100 @@ final class Chat {
                 if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { rows.append(.reply(message)) }
             }
         }
+        rows = Self.folded(rows)
         rows += pending.map { .pending($0) }
         return rows
+    }
+
+    /// How many tool calls in a row fold into one "N steps" row.
+    static let foldAt = 3
+
+    /// Runs of `foldAt` or more tool rows become one `.steps` row, so a
+    /// long stretch of work doesn't push the conversation off the screen.
+    static func folded(_ rows: [ChatRow]) -> [ChatRow] {
+        var result: [ChatRow] = []
+        var run: [TranscriptMessage] = []
+        func flush() {
+            if run.count >= foldAt {
+                result.append(.steps(run))
+            } else {
+                result += run.map { .tool($0) }
+            }
+            run = []
+        }
+        for row in rows {
+            if case .tool(let message) = row {
+                run.append(message)
+            } else {
+                flush()
+                result.append(row)
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// What a folded run did, in words: "read 4 files, edited 1 file, ran
+    /// 2 commands". The three kinds it did most of, in the order it first
+    /// did them.
+    static func stepsSummary(_ messages: [TranscriptMessage]) -> String {
+        var counts: [(kind: StepKind, items: Set<String>, calls: Int)] = []
+        for message in messages {
+            guard let tool = message.tool else { continue }
+            let kind = StepKind(tool)
+            let item = tool.detail
+            if let index = counts.firstIndex(where: { $0.kind == kind }) {
+                counts[index].items.insert(item)
+                counts[index].calls += 1
+            } else {
+                counts.append((kind, [item], 1))
+            }
+        }
+        let shown = counts.count > 3 ? Array(counts.sorted { $0.calls > $1.calls }.prefix(3)) : counts
+        var parts = shown.map { $0.kind.phrase(files: $0.items.count, calls: $0.calls) }
+        if counts.count > shown.count { parts.append("more") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// How long a folded run took, from its first call to its last.
+    static func stepsDuration(_ messages: [TranscriptMessage]) -> Int64? {
+        guard let first = messages.first?.tsMs, let last = messages.last?.tsMs, first > 0, last > first else { return nil }
+        return last - first
+    }
+
+    // MARK: Quick replies
+
+    /// The choices the last message offered, as buttons over the composer:
+    /// only when that message is theirs, nothing of yours is on its way and
+    /// they aren't mid-turn.
+    var offeredOptions: [ReplyOption]? {
+        guard pending.isEmpty, !isTyping, blocked == nil else { return nil }
+        guard let last = messages.last, last.role != .user, last.kind != .tool else { return nil }
+        return ReplyOption.options(in: last.text)
+    }
+
+    /// Answers with one of the offered choices.
+    func pick(_ option: ReplyOption) async {
+        await send(option.message)
+    }
+
+    // MARK: Interrupting
+
+    /// Claude is mid-turn and the composer is empty: its button stops the
+    /// turn instead of sending.
+    var canInterrupt: Bool {
+        agent?.state == .working && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
+    }
+
+    /// Presses Esc for you: the turn stops, the session stays.
+    func interrupt() async {
+        guard let agentId else { return }
+        do {
+            try await session.interrupt(agentId: agentId)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     /// The last row is a message of yours still on its way: the chat goes
@@ -633,4 +728,30 @@ final class Chat {
         "Review what every workspace is doing right now",
         "Collect the open questions from running agents",
     ]
+}
+
+/// What a tool call did, for a folded run's summary.
+enum StepKind: Equatable {
+    case read, edit, command, search, other
+
+    init(_ tool: ToolCall) {
+        switch tool.name {
+        case "Read": self = .read
+        case "Edit", "Write", "MultiEdit", "NotebookEdit": self = .edit
+        case "Bash": self = .command
+        case "Grep", "Glob", "WebSearch": self = .search
+        default: self = .other
+        }
+    }
+
+    /// "read 4 files", "ran 1 command": `files` distinct things over `calls` calls.
+    func phrase(files: Int, calls: Int) -> String {
+        switch self {
+        case .read: "read \(files) \(files == 1 ? "file" : "files")"
+        case .edit: "edited \(files) \(files == 1 ? "file" : "files")"
+        case .command: "ran \(calls) \(calls == 1 ? "command" : "commands")"
+        case .search: "searched \(calls == 1 ? "once" : "\(calls) times")"
+        case .other: "\(calls) other \(calls == 1 ? "step" : "steps")"
+        }
+    }
 }

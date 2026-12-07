@@ -9,9 +9,10 @@ extension View {
 
 /// How a chat's list scrolls. It opens at its end, and stays there as rows
 /// arrive, as a row grows and as the keyboard comes up, for as long as you
-/// are reading the end. Once you scroll up it leaves you where you are; only
-/// a message of your own brings you back. A chat shorter than the screen
-/// starts at the top, never hanging at the bottom of an empty page.
+/// are reading the end. Once you scroll up it leaves you where you are, with
+/// a button that jumps back and counts what arrived meanwhile; a message of
+/// your own brings you back too. A chat shorter than the screen starts at
+/// the top, never hanging at the bottom of an empty page.
 ///
 /// Whether you are at the end changes only when a scroll of your own comes
 /// to rest, so the keyboard or a row arriving can't be mistaken for you
@@ -25,6 +26,8 @@ struct ChatScroll: ViewModifier {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atEnd = true
     @State private var userScrolled = false
+    /// The rows there were when you scrolled away from the end.
+    @State private var countWhenLeft = 0
 
     /// How far from the end still counts as reading it.
     static let slack: CGFloat = 80
@@ -42,7 +45,9 @@ struct ChatScroll: ViewModifier {
                 case .idle:
                     guard userScrolled else { return }
                     userScrolled = false
-                    atEnd = Extent(context.geometry).isAtEnd
+                    let nowAtEnd = Extent(context.geometry).isAtEnd
+                    if atEnd, !nowAtEnd { countWhenLeft = count }
+                    atEnd = nowAtEnd
                 default:
                     break
                 }
@@ -59,6 +64,18 @@ struct ChatScroll: ViewModifier {
                     position.scrollTo(y: new.end)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if !atEnd {
+                    JumpToLatest(fresh: Self.fresh(count: count, whenLeft: countWhenLeft)) {
+                        atEnd = true
+                        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+                    }
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: atEnd)
             .onChange(of: count) { old, new in
                 if old == 0 {
                     // The first rows: open at the end, once they are laid out.
@@ -72,6 +89,11 @@ struct ChatScroll: ViewModifier {
                     withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
                 }
             }
+    }
+
+    /// The rows that arrived since you scrolled away from the end.
+    static func fresh(count: Int, whenLeft: Int) -> Int {
+        max(0, count - whenLeft)
     }
 
     /// What decides where the end is.
@@ -109,5 +131,33 @@ struct ChatScroll: ViewModifier {
         static func == (a: Extent, b: Extent) -> Bool {
             a.content == b.content && a.container == b.container && a.insetBottom == b.insetBottom
         }
+    }
+}
+
+/// The way back to a chat's end once you have scrolled up, with how many
+/// rows arrived meanwhile.
+struct JumpToLatest: View {
+    var fresh: Int
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.down")
+                    .font(.footnote.weight(.bold))
+                if fresh > 0 {
+                    Text("\(fresh) new")
+                        .font(.footnote.weight(.semibold))
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, fresh > 0 ? 13 : 0)
+            .frame(minWidth: 38, minHeight: 38)
+            .background(Palette.ink, in: Capsule())
+            .shadow(color: .black.opacity(0.2), radius: 5, y: 2)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(fresh > 0 ? "Jump to the latest, \(fresh) new" : "Jump to the latest")
     }
 }
