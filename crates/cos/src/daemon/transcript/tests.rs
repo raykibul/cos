@@ -456,6 +456,12 @@ fn cos_agent_tools_name_their_agent() {
         result("t3", serde_json::json!("give exactly one of workspace_id or new_workspace"), true),
         assistant("t4", "mcp__cos__agent_read", serde_json::json!({"agent_id": 17})),
         assistant("t5", "Bash", serde_json::json!({"command": "ls", "agent_id": 3})),
+        assistant(
+            "t6",
+            "mcp__cos__agent_send",
+            serde_json::json!({"agent_id": 17, "report": true, "message": "Run the whole suite\nThen report."}),
+        ),
+        assistant("t7", "REPL", serde_json::json!({"code": "await tools.list()"})),
     ]
     .concat();
     let transcript = parse(lines.as_bytes());
@@ -473,6 +479,8 @@ fn cos_agent_tools_name_their_agent() {
             ("Oops", None),
             ("{\"agent_id\":17}", Some(17)),
             ("ls", None),
+            ("Run the whole suite…", Some(17)),
+            ("await tools.list()", None),
         ]
     );
     let json = serde_json::to_value(&transcript.messages[0]).unwrap();
