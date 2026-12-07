@@ -65,6 +65,7 @@ struct ChangesView: View {
         .refreshable { await model.load() }
         .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .task { await model.load() }
         .onChange(of: model.stamp) {
             Task { await model.load() }
