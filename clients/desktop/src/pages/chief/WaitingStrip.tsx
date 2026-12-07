@@ -1,7 +1,7 @@
 import { KeyRound, ShieldQuestion, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import { useApp, useCanChange } from "../../app/context";
-import { approvalDetail } from "../../domain/approvals";
+import { approvalDetail, routeExplanation } from "../../domain/approvals";
 import type { ChiefRequest } from "../../store/selectors";
 import { ApprovalButtons } from "../../screens/shared";
 import { Button } from "../../ui/kit";
@@ -30,7 +30,7 @@ export function WaitingStrip({
           ? "An agent is waiting on you"
           : `${requests.length} agents waiting on you`}
       </h2>
-      <ul className="max-h-[188px] divide-y divide-accent/12 overflow-y-auto">
+      <ul className="max-h-[216px] divide-y divide-accent/12 overflow-y-auto">
         {requests.map((request) => (
           <Request
             key={`${request.agent.id}-${request.approval?.id ?? request.agent.state}`}
@@ -58,6 +58,8 @@ function Request({
   const [busy, setBusy] = useState(false);
   const { agent, approval } = request;
   const login = !approval && agent.state === "needs_login";
+  // Why cos asks: the policy's reason, so you needn't open the session to judge it.
+  const why = approval ? routeExplanation(approval) : null;
   return (
     <li className="flex items-center gap-3 px-4 py-2">
       <div className="min-w-0 flex-1">
@@ -93,6 +95,11 @@ function Request({
             </span>
           )}
         </p>
+        {why ? (
+          <p className="truncate text-[11.5px] text-ink-3" title={why}>
+            {why}
+          </p>
+        ) : null}
       </div>
       {approval ? (
         <ApprovalButtons approval={approval} size="sm" keys={keys} />

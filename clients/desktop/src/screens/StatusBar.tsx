@@ -3,13 +3,14 @@
 
 import { useApp, useCos } from "../app/context";
 import { pluralize } from "../domain/labels";
-import { waitingCount, workingCount } from "../store/selectors";
+import { readyCount, waitingCount, workingCount } from "../store/selectors";
 
 export function StatusBar() {
   const { ui } = useApp();
   const running = useCos((s) => s.connection === "running");
   const working = useCos(workingCount);
   const waiting = useCos(waitingCount);
+  const ready = useCos(readyCount);
   return (
     <footer
       aria-label="Status"
@@ -26,6 +27,11 @@ export function StatusBar() {
             >
               {waiting} waiting on you
             </button>
+          ) : null}
+          {ready > 0 ? (
+            <span title="Sessions that finished a turn and wait for your next word">
+              {ready} ready
+            </span>
           ) : null}
         </>
       ) : null}

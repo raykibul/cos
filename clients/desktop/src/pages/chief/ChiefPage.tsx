@@ -26,6 +26,7 @@ import { CLAUDE_CONFIG_DIR, envHint } from "../../api/env";
 import { useApp, useCanChange, useCos, useUi } from "../../app/context";
 import { useFocusOnOpen } from "../../app/focus";
 import { models, pluralize } from "../../domain/labels";
+import { offeredOptions } from "../../domain/options";
 import { type PendingMessage, conversationItems } from "../../domain/transcript";
 import { type Reply, quotePreview, quoteText, replyLabel, withReply } from "../../domain/reply";
 import {
@@ -52,6 +53,7 @@ import { Conversation } from "./Conversation";
 import { PausedStrip } from "./PausedStrip";
 import { SplitDivider } from "./SplitDivider";
 import { staffLabel, staffRunning, suggestions } from "./staffState";
+import { QuickReplies } from "./QuickReplies";
 import { WaitingStrip } from "./WaitingStrip";
 
 const noPending: PendingMessage[] = [];
@@ -152,6 +154,8 @@ function ChiefView({ projectId, projectName }: { projectId: number; projectName:
     [transcript?.messages, pending],
   );
   const requests = useMemo(() => chiefRequests(view, projectId), [view, projectId]);
+  // Numbered choices the chief ended on, offered as buttons once it's free.
+  const options = useMemo(() => (state === "idle" ? offeredOptions(items) : null), [state, items]);
   const spawned = useMemo(() => spawnedAgents(view, agentId), [view, agentId]);
   const working = spawned.filter((a) => a.state === "working" || a.state === "starting").length;
   const sending = pending.some((p) => p.state === "sending");
@@ -177,6 +181,11 @@ function ChiefView({ projectId, projectName }: { projectId: number; projectName:
     files.clear();
     setJumps((n) => n + 1);
     void cos.messageStaff(projectId, withReply(text, reply), attached);
+  };
+
+  const pick = (text: string) => {
+    setJumps((n) => n + 1);
+    void cos.messageStaff(projectId, text);
   };
 
   const suggest = (text: string) => {
@@ -416,6 +425,7 @@ function ChiefView({ projectId, projectName }: { projectId: number; projectName:
           {staff?.paused ? (
             <PausedStrip projectId={projectId} waiting={staff.updatesWaiting} />
           ) : null}
+          <QuickReplies options={options} disabled={!canChange} onPick={pick} />
           <ChatComposer
             ref={input}
             label="Message the Chief of Staff"

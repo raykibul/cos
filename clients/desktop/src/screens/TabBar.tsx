@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   NotebookPen,
   ScrollText,
+  Search,
   Settings,
   SquareTerminal,
   Terminal,
@@ -44,7 +45,7 @@ export function TabBar() {
   return (
     <div
       data-tauri-drag-region
-      className="flex h-[46px] shrink-0 items-end gap-0.5 overflow-x-auto border-b border-line bg-sidebar px-2 select-none [scrollbar-width:none]"
+      className="@container flex h-[46px] shrink-0 items-end gap-0.5 overflow-x-auto border-b border-line bg-sidebar px-2 select-none [scrollbar-width:none]"
     >
       <button
         type="button"
@@ -62,6 +63,17 @@ export function TabBar() {
         ))}
       </div>
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
+      <button
+        type="button"
+        aria-label="Jump to a session, page or port"
+        title="Jump to a session, page or port (⌘K)"
+        onClick={() => ui.openSwitcher(true)}
+        className="mb-[7px] flex h-7 shrink-0 items-center gap-2 self-end rounded-lg border border-line bg-page/60 px-2.5 text-[12px] text-ink-3 hover:border-line-strong hover:text-ink"
+      >
+        <Search className="size-3.5" strokeWidth={1.9} aria-hidden />
+        <span className="hidden @min-[44rem]:inline">Jump to…</span>
+        <kbd className="font-mono text-[10.5px]">⌘K</kbd>
+      </button>
     </div>
   );
 }

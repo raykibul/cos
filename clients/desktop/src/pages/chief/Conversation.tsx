@@ -6,6 +6,7 @@ import {
   ArrowDown,
   Check,
   ChevronRight,
+  ListChecks,
   CornerUpLeft,
   Inbox,
   RotateCcw,
@@ -22,10 +23,14 @@ import type { InboxItem, TranscriptMessage } from "../../api/staff";
 import {
   type ConversationItem,
   type PendingMessage,
+  SEND_TOOL,
   SPAWN_TOOL,
   isCosTool,
   itemsForUpdate,
+  runSummary,
+  toolDetail,
   toolTitle,
+  turnParts,
   updateBody,
 } from "../../domain/transcript";
 import { type Reply, parseReply, quotePreview, replyText } from "../../domain/reply";
@@ -34,6 +39,7 @@ import { clockTime } from "../../ui/format";
 import { SentFiles } from "../../ui/attachments";
 import { Spinner } from "../../ui/kit";
 import { ChiefMark } from "../../screens/sidebar/ProjectSection";
+import { MessagedCard } from "./MessagedCard";
 import { SpawnedCard } from "./SpawnedCard";
 
 const column = "mx-auto w-full max-w-[740px] px-8";
@@ -452,18 +458,31 @@ const Turn = memo(function Turn({
   onReply?: (reply: Reply) => void;
 }) {
   const first = messages[0];
+  const byChief = speaker === chief;
+  // Long stretches of tool calls fold into one line; the chief's sessions stay cards.
+  const parts = turnParts(messages, (message) => byChief && cardKind(message) !== null);
   return (
-    <article
-      className={className}
-      aria-label={speaker === chief ? "The Chief of Staff" : speaker.name}
-    >
+    <article className={className} aria-label={byChief ? "The Chief of Staff" : speaker.name}>
       <Byline tsMs={first?.tsMs ?? 0} speaker={speaker} />
       <div className="flex flex-col">
-        {messages.map((message, index) => {
-          const previous = messages[index - 1];
+        {parts.map((part, index) => {
+          const previous = parts[index - 1];
+          const wasTool =
+            previous !== undefined && (previous.type === "run" || previous.message.kind === "tool");
+          if (part.type === "run") {
+            return (
+              <ToolRun
+                key={`r${part.key}`}
+                messages={part.messages}
+                className={previous ? "mt-3" : ""}
+              />
+            );
+          }
+          const message = part.message;
           const tool = message.kind === "tool";
-          const spacing = !previous ? "" : tool && previous.kind === "tool" ? "mt-0.5" : "mt-3";
-          if (speaker === chief && message.tool?.name === SPAWN_TOOL && !message.tool.isError) {
+          const spacing = !previous ? "" : tool && wasTool ? "mt-0.5" : "mt-3";
+          const card = byChief ? cardKind(message) : null;
+          if (card === "spawned") {
             return (
               <SpawnedCard
                 key={message.n}
@@ -471,6 +490,11 @@ const Turn = memo(function Turn({
                 chiefId={chiefId}
                 className={previous ? "mt-2" : ""}
               />
+            );
+          }
+          if (card === "messaged") {
+            return (
+              <MessagedCard key={message.n} message={message} className={previous ? "mt-2" : ""} />
             );
           }
           return tool ? (
@@ -483,6 +507,53 @@ const Turn = memo(function Turn({
     </article>
   );
 });
+
+/** Which card a tool call of the chief's shows as; null for a plain row. */
+function cardKind(message: TranscriptMessage): "spawned" | "messaged" | null {
+  const tool = message.tool;
+  if (!tool || tool.isError) return null;
+  if (tool.name === SPAWN_TOOL) return "spawned";
+  // A message is a card once the daemon says which session got it.
+  if (tool.name === SEND_TOOL && tool.agentId !== null) return "messaged";
+  return null;
+}
+
+/**
+ * Tool calls in a row, folded: how many, what they used and whether any
+ * failed, with the latest one under it so you see where it is. Opens to all.
+ */
+function ToolRun({ messages, className }: { messages: TranscriptMessage[]; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const failed = messages.filter((m) => m.tool?.isError).length;
+  const last = messages[messages.length - 1]!;
+  return (
+    <div className={className}>
+      <div className="-mx-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="group flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[12.5px] text-ink-3 hover:bg-subtle/80"
+        >
+          <ListChecks className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+          <span className="shrink-0 font-medium text-ink-2">{messages.length} steps</span>
+          <span className="min-w-0 truncate">{runSummary(messages)}</span>
+          {failed > 0 ? <span className="shrink-0 text-tone-red">{failed} failed</span> : null}
+          <ChevronRight
+            className={cx("ml-auto size-3.5 shrink-0 transition", open && "rotate-90")}
+            strokeWidth={2}
+            aria-hidden
+          />
+        </button>
+      </div>
+      <div className="ml-[5px] flex flex-col gap-0.5 border-l border-line pl-3">
+        {(open ? messages : [last]).map((message) => (
+          <ToolRow key={message.n} message={message} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** What the chief or Claude said, in markdown, with Reply on the right. */
 function TurnText({
@@ -513,6 +584,7 @@ function TurnText({
 function ToolRow({ message, className }: { message: TranscriptMessage; className?: string }) {
   const [open, setOpen] = useState(false);
   const tool = message.tool ?? { name: "tool", summary: message.text, isError: false };
+  const detail = toolDetail(tool.summary);
   const Icon = isCosTool(tool.name) ? Users : tool.name === "Bash" ? SquareTerminal : Wrench;
   return (
     <div className={cx("-mx-2", className)}>
@@ -528,9 +600,7 @@ function ToolRow({ message, className }: { message: TranscriptMessage; className
           aria-hidden
         />
         <span className="shrink-0 font-medium text-ink-2">{toolTitle(tool.name)}</span>
-        {tool.summary ? (
-          <span className="min-w-0 truncate font-mono text-[11.5px]">{tool.summary}</span>
-        ) : null}
+        {detail ? <span className="min-w-0 truncate font-mono text-[11.5px]">{detail}</span> : null}
         {tool.isError ? <span className="shrink-0 text-tone-red">failed</span> : null}
         <ChevronRight
           className={cx(
@@ -544,7 +614,7 @@ function ToolRow({ message, className }: { message: TranscriptMessage; className
       {open ? (
         <div className="mx-2 mt-0.5 mb-1.5 rounded-lg bg-subtle px-3 py-2 font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-ink-2 select-text">
           <div className="text-[11px] text-ink-3">{tool.name}</div>
-          {tool.summary || "No details."}
+          {detail || "No details."}
         </div>
       ) : null}
     </div>
