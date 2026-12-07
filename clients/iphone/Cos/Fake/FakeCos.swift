@@ -366,6 +366,7 @@ actor FakeCos: CosService {
         guard approvalList[index].state == .pending else { throw CosError.conflict("approval \(approvalId) is no longer pending") }
         approvalList[index].state = decision == .allow ? .allowed : .denied
         approvalList[index].decidedBy = "user"
+        approvalList[index].message = message
         approvalList[index].decidedMs = clock
         let agentId = approvalList[index].agentId
         if let agent = agentList.firstIndex(where: { $0.id == agentId }) { agentList[agent].pendingApprovalId = nil }

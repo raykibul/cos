@@ -48,6 +48,7 @@ struct WaitingCard: View {
     @Binding var error: String?
     @Environment(Navigator.self) private var navigator
     @State private var busy = false
+    @State private var details: Approval?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -61,6 +62,9 @@ struct WaitingCard: View {
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.line, lineWidth: 0.5))
         .disabled(busy)
+        .sheet(item: $details) { approval in
+            ApprovalSheet(session: session, approval: approval)
+        }
     }
 
     private func header(_ symbol: String, _ kind: String, _ title: String, _ subtitle: String?) -> some View {
@@ -107,6 +111,16 @@ struct WaitingCard: View {
                 .buttonStyle(ClaudeButtonStyle())
         }
         .padding(.top, 2)
+        Button {
+            details = approval
+        } label: {
+            Text("Details, or deny with a note")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Palette.claude)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder

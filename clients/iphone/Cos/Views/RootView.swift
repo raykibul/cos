@@ -43,6 +43,22 @@ final class Navigator {
         chiefs.append(route)
     }
 
+    /// Text waiting for a session's composer, by agent id: a question about
+    /// a line of its changes. Its chat takes it when it shows.
+    var drafts: [Int: String] = [:]
+
+    /// Goes to a session's chat with `text` in its composer: back to it
+    /// when it is already under this screen, else on top.
+    func ask(agentId: Int, text: String) {
+        drafts[agentId] = text
+        tab = .chiefs
+        if let index = chiefs.lastIndex(of: .session(agentId: agentId)) {
+            chiefs.removeSubrange((index + 1)...)
+        } else {
+            chiefs.append(.session(agentId: agentId))
+        }
+    }
+
     /// Drops the screens of a session that was removed, and of its
     /// workspace when that went too.
     func forget(agentId: Int, workspaceId: Int?) {

@@ -65,7 +65,8 @@ struct FakeData {
             ),
             Agent(
                 id: 8, workspaceId: 4, title: "Add left-pad to the formatter", pid: 51008, state: .waitingApproval, model: "haiku", startedMs: ago(1_400),
-                lastActivityMs: ago(90), pendingApprovalId: 12, spawnedBy: 40
+                lastActivityMs: ago(90), lastMessage: "The formatter pads by hand in three places. I'll add left-pad first, then switch all three over.",
+                pendingApprovalId: 12, spawnedBy: 40
             ),
             Agent(
                 id: 13, workspaceId: 3, title: "Draft the 0.2 release notes", pid: 51013, state: .idle, startedMs: ago(9_000), lastActivityMs: ago(3_000),
@@ -162,7 +163,15 @@ struct FakeData {
         ### Agent 8 "Add left-pad to the formatter" is waiting for your approval
         Bash npm install left-pad --save
         """
-        let after = "Good news from **lisbon**: the timeout was a unit mix-up (`SESSION_TTL` in minutes, read as hours). The fix is in and the full suite is running.\n\n**porto** is still waiting on your approval for `left-pad`."
+        let after = """
+        Good news from **lisbon**: the timeout was a unit mix-up (`SESSION_TTL` in minutes, read as hours). The fix is in and the full suite is running.
+
+        **porto** is still waiting on your approval for `left-pad`. Which do you prefer?
+
+        1. **Allow the install**: left-pad is small and has no dependencies of its own.
+        2. **Write the helper by hand**: ten lines, and no new dependency.
+        3. **Leave it for now**: I'll park porto until the session fix is merged.
+        """
         return [
             40: [
                 TranscriptMessage(n: 1, role: .user, kind: .text, text: ask, tsMs: ago(1_600), attachments: firstAsk),
@@ -182,10 +191,13 @@ struct FakeData {
                 TranscriptMessage(n: 2, role: .assistant, kind: .text, text: "I'll start with the auth middleware, where sessions are checked.", tsMs: ago(1_495)),
                 TranscriptMessage(n: 3, role: .assistant, kind: .tool, tool: ToolCall(name: "Grep", summary: "SESSION_TTL"), tsMs: ago(1_490)),
                 TranscriptMessage(n: 4, role: .assistant, kind: .tool, tool: ToolCall(name: "Read", summary: "src/auth/session.ts"), tsMs: ago(1_480)),
-                TranscriptMessage(n: 5, role: .assistant, kind: .text, text: "Found it: `SESSION_TTL` is `12`, in minutes, but `expiresAt()` reads it as hours. That's 12 minutes, and the 5-minute idle check makes it look like five.", tsMs: ago(1_200)),
-                TranscriptMessage(n: 6, role: .assistant, kind: .tool, tool: ToolCall(name: "Edit", summary: "src/auth/session.ts"), tsMs: ago(1_100)),
-                TranscriptMessage(n: 7, role: .assistant, kind: .text, text: "Fixed:\n\n```ts\nexport const SESSION_TTL = 12 * 60; // minutes, as expiresAt() and the idle check both read it\n```\n\nRunning the whole suite now.", tsMs: ago(300)),
-                TranscriptMessage(n: 8, role: .assistant, kind: .tool, tool: ToolCall(name: "Bash", summary: "npm test"), tsMs: ago(20)),
+                TranscriptMessage(n: 5, role: .assistant, kind: .tool, tool: ToolCall(name: "Read", summary: "src/auth/middleware.ts"), tsMs: ago(1_440)),
+                TranscriptMessage(n: 6, role: .assistant, kind: .tool, tool: ToolCall(name: "Read", summary: "src/config.ts"), tsMs: ago(1_410)),
+                TranscriptMessage(n: 7, role: .assistant, kind: .tool, tool: ToolCall(name: "Bash", summary: "git log --oneline -8 -- src/auth"), tsMs: ago(1_380)),
+                TranscriptMessage(n: 8, role: .assistant, kind: .text, text: "Found it: `SESSION_TTL` is `12`, in minutes, but `expiresAt()` reads it as hours. That's 12 minutes, and the 5-minute idle check makes it look like five.", tsMs: ago(1_200)),
+                TranscriptMessage(n: 9, role: .assistant, kind: .tool, tool: ToolCall(name: "Edit", summary: "src/auth/session.ts"), tsMs: ago(1_100)),
+                TranscriptMessage(n: 10, role: .assistant, kind: .text, text: "Fixed:\n\n```ts\nexport const SESSION_TTL = 12 * 60; // minutes, as expiresAt() and the idle check both read it\n```\n\nRunning the whole suite now.", tsMs: ago(300)),
+                TranscriptMessage(n: 11, role: .assistant, kind: .tool, tool: ToolCall(name: "Bash", summary: "npm test"), tsMs: ago(20)),
             ],
             8: [
                 TranscriptMessage(n: 1, role: .user, kind: .text, text: Self.spawned("The formatter pads with spaces. Use left-pad for it, and add a test."), tsMs: ago(1_400)),
