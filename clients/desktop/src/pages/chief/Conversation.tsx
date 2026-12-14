@@ -270,7 +270,7 @@ function UserBubble({
           ) : null}
           <div
             ref={bubble}
-            className="max-w-[82%] rounded-[18px] rounded-br-md bg-subtle-2/80 px-4 py-2.5 text-[14.5px] leading-[1.55] whitespace-pre-wrap text-ink select-text"
+            className="max-w-[82%] min-w-0 rounded-[18px] rounded-br-md bg-subtle-2/80 px-4 py-2.5 text-[14.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-text"
           >
             {body}
           </div>
@@ -674,7 +674,7 @@ function UpdateRow({
                     {" · "}
                     {inboxKinds[item.kind] ?? item.kind.replaceAll("_", " ")}
                   </span>
-                  <span className="leading-snug whitespace-pre-wrap text-ink select-text">
+                  <span className="leading-snug [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-text">
                     {item.text}
                   </span>
                 </li>
