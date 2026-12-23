@@ -226,4 +226,4 @@ What the daemon side does differently from, or in addition to, the above. Detail
 - **Removing a project** removes its Chief of Staff (worktree, agent record and inbox). It's refused while the chief runs.
 - **Branch names:** if the repo already has a branch named exactly like the project slug, git can't hold `<slug>/<city>`, so creating a workspace is refused with that reason.
 - **Transcript:** `next` stops before a tool call that is still waiting for its result (after the last text), so the call comes back with its result. `ToolSearch` calls are left out. A line Claude is still writing waits for the next read. `agent.transcript` is logged 250 ms after the newest hook, so the file is written, again 2 s after `Stop`, and only when the file grew.
-- **CLI:** `cos staff [project] --model M` sets the project's model (`default` clears it). The project defaults to the one the current folder is in, else the only one.
+- **CLI:** `cos staff [project] --model M` sets the project's model (`default` clears it). The project defaults to the one the current folder is in, else the only one. In a folder that is several projects, name one.

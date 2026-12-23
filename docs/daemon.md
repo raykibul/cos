@@ -75,7 +75,8 @@ curl -N --unix-socket ~/.cos/cos.sock 'http://cos/v1/events/stream?after=0'
 
 A **project** is a registered git repo. A **workspace** is a git worktree of a project that cos creates and owns. Agents run inside workspaces: the ones you start and the ones your Chief of Staff starts share the workspace's folder.
 
-- Registering a subfolder or a linked worktree of a repo registers its main checkout, so a repo can't be added twice.
+- Registering a subfolder or a linked worktree of a repo registers its main checkout. Without a name, a repo that is already a project isn't added twice.
+- A repo can be several projects, each added with its own `name` and with its own Chief of Staff, memory, environment, workspaces and branches. They share the repo itself: its branches, remotes and stashes. Names must differ in their slug (below), since both would otherwise want the branch `<slug>/chief`. A name you choose has at most 60 characters, no slashes, isn't only digits, and its slug can't be the name of an existing branch.
 - A workspace's folder is `<cos home>/worktrees/<project name>-<project id>/<name>`. Its branch is `<project slug>/<name>`, where `<name>` is a city (`lisbon`, then `lisbon-v1`, `lisbon-v2`, … if the branch or the folder is taken). The slug is the project's name in lowercase, with runs of anything other than `[a-z0-9]` turned into `-` and the ends trimmed (`My App_2` → `my-app-2`). Workspaces made before this keep their `cos/<name>` branches. If the repo already has a branch named exactly like the slug, git can't hold branches under it, so creating a workspace is refused with that reason.
 - A workspace's title is optional. Without one it is `null`, and clients show the city (`city`, the last segment of the branch).
 - Each project also has a hidden worktree for its Chief of Staff (`<project slug>/chief`, folder `chief`), made from the main checkout's `HEAD` the first time the chief starts. It is stored as a workspace row of kind `staff`, so its agent has a workspace, but it isn't listed and the workspace routes don't touch it. See "The Chief of Staff" below.
@@ -89,7 +90,7 @@ A **project** is a registered git repo. A **workspace** is a git worktree of a p
 | Route | Body | Returns |
 |---|---|---|
 | `GET /v1/projects` | | `{projects: [Project]}`, in the order they were added, each with its workspaces |
-| `POST /v1/projects` | `{"path": "/abs/path"}` | `Project`: 201 if new, 200 if already registered |
+| `POST /v1/projects` | `{"path": "/abs/path", "name"?: "docs"}` | `Project`: 201 if new. Without `name`, 200 with the project the repo already is (the one named like the folder, else the oldest); with it, 200 only if the repo has a project of that name. 409 if the name clashes with another project of the repo or a branch. |
 | `DELETE /v1/projects/{id}` | | 204. 409 if it still has workspaces, or its Chief of Staff is running. |
 | `POST /v1/projects/{id}/workspaces` | `{"base": "origin" or "head", "title": "optional"}` | 201 `Workspace` |
 | `PATCH /v1/workspaces/{id}` | `{"title": "..."}` | `Workspace`. A null or empty title clears it. |
@@ -423,7 +424,7 @@ Each project can have a Chief of Staff: one permanent Claude session you talk to
 | `cos staff new [project]` | A new Claude session for it, with its brief and notes. |
 | `cos staff memory [project]` | Prints its memory notes. |
 
-The project defaults to the one the current folder is in, else the only one.
+The project defaults to the one the current folder is in, else the only one. In a folder that is several projects, name one.
 
 ### Events
 

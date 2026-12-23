@@ -227,9 +227,14 @@ impl Client {
     }
 
     /// Registers the repo containing `path`. Returns the project and whether it is new.
-    pub(crate) async fn add_project(&self, path: PathBuf) -> anyhow::Result<(Project, bool)> {
+    /// With a name, a repo that is already a project becomes another one.
+    pub(crate) async fn add_project(
+        &self,
+        path: PathBuf,
+        name: Option<String>,
+    ) -> anyhow::Result<(Project, bool)> {
         let response = self
-            .send(Method::POST, "/v1/projects", Some(&AddProject { path }))
+            .send(Method::POST, "/v1/projects", Some(&AddProject { path, name }))
             .await?;
         let created = response.status() == StatusCode::CREATED;
         Ok((read_json(response).await?, created))

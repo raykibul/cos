@@ -1,6 +1,6 @@
 //! `cos project …` and `cos workspace …`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
@@ -13,7 +13,13 @@ use crate::home::CosHome;
 #[derive(Subcommand)]
 pub(crate) enum ProjectCommand {
     /// Register the git repo at PATH (default: the current folder).
-    Add { path: Option<PathBuf> },
+    Add {
+        path: Option<PathBuf>,
+        /// What to call it (default: the folder's name). With a new name, a repo that is
+        /// already a project is added again, with its own Chief of Staff.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// List projects and their workspaces.
     List,
     /// Unregister a project. The repo itself is not touched.
@@ -61,12 +67,22 @@ pub(crate) enum From {
 pub(crate) async fn project(home: &CosHome, command: ProjectCommand) -> anyhow::Result<ExitCode> {
     let client = Client::new(home.socket());
     match command {
-        ProjectCommand::Add { path } => {
+        ProjectCommand::Add { path, name } => {
             let path = path.unwrap_or_else(|| PathBuf::from("."));
             let path = path
                 .canonicalize()
                 .with_context(|| format!("no such folder: {}", path.display()))?;
-            let (project, created) = client.add_project(path).await?;
+            let name = name
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty());
+            let (project, created) = client.add_project(path, name.clone()).await?;
+            if name.as_ref().is_some_and(|name| *name != project.name) {
+                bail!(
+                    "the daemon is too old to name projects, and answered with {} (#{}); update it",
+                    project.name,
+                    project.id
+                );
+            }
             let verb = if created { "Added" } else { "Already added:" };
             println!(
                 "{verb} {} (#{}) at {}, base branch {}",
@@ -75,6 +91,11 @@ pub(crate) async fn project(home: &CosHome, command: ProjectCommand) -> anyhow::
                 project.root.display(),
                 project.base_branch
             );
+            if !created && name.is_none() {
+                println!(
+                    "To add this folder again, with its own Chief of Staff, give it a name: --name <name>"
+                );
+            }
         }
         ProjectCommand::List => {
             let projects = client.projects().await?;
@@ -188,6 +209,35 @@ pub(crate) fn find_project<'a>(projects: &'a [Project], key: &str) -> anyhow::Re
     }
 }
 
+/// The projects `folder` is in: the one whose workspace it is in, else those
+/// of the innermost repo around it, which can be several.
+pub(crate) fn projects_at<'a>(projects: &'a [Project], folder: &Path) -> Vec<&'a Project> {
+    let in_workspace = projects.iter().find(|project| {
+        project
+            .workspaces
+            .iter()
+            .any(|workspace| folder.starts_with(&workspace.path))
+    });
+    if let Some(project) = in_workspace {
+        return vec![project];
+    }
+    let around = || {
+        projects
+            .iter()
+            .filter(|project| folder.starts_with(&project.root))
+    };
+    let innermost = around().map(|project| project.root.components().count()).max();
+    around()
+        .filter(|project| Some(project.root.components().count()) == innermost)
+        .collect()
+}
+
+/// Projects' names in a list, for messages.
+pub(crate) fn names(projects: &[&Project]) -> String {
+    let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+    names.join(", ")
+}
+
 /// A workspace by id, name or title.
 pub(crate) fn find_workspace<'a>(projects: &'a [Project], key: &str) -> anyhow::Result<&'a Workspace> {
     let matches: Vec<&Workspace> = projects
@@ -208,4 +258,41 @@ pub(crate) fn find_workspace<'a>(projects: &'a [Project], key: &str) -> anyhow::
 
 fn short(commit: &str) -> &str {
     &commit[..commit.len().min(8)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: i64, name: &str, root: &str, workspace: Option<&str>) -> Project {
+        let workspaces: Vec<serde_json::Value> = workspace
+            .iter()
+            .map(|path| {
+                serde_json::json!({
+                    "id": id, "project_id": id, "name": "oslo", "title": null, "branch": "x/oslo", "path": path,
+                    "base": "head", "base_ref": "main", "base_commit": "abc", "created_at": "2026-12-22T09:00:00Z",
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": name, "root": root, "base_branch": "main", "has_origin": false,
+            "created_at": "2026-12-22T09:00:00Z", "workspaces": workspaces,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_folder_is_in_its_workspaces_project_else_in_all_of_the_innermost_repo() {
+        let projects = [
+            project(1, "outer", "/code", None),
+            project(2, "app", "/code/app", None),
+            project(3, "docs", "/code/app", Some("/w/docs-3/oslo")),
+        ];
+        let at = |folder: &str| names(&projects_at(&projects, Path::new(folder)));
+
+        assert_eq!(at("/w/docs-3/oslo/src"), "docs");
+        assert_eq!(at("/code/app/src"), "app, docs");
+        assert_eq!(at("/code/other"), "outer");
+        assert_eq!(at("/elsewhere"), "");
+    }
 }

@@ -17,13 +17,15 @@ use crate::git::ChangedFile;
 use crate::{EventLog, Store, StoreError, git};
 
 const MAX_TITLE_CHARS: usize = 200;
+const MAX_PROJECT_NAME_CHARS: usize = 60;
 /// `lisbon`, then `lisbon-v1` … `lisbon-v99`.
 const MAX_NAME_VERSION: u32 = 99;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub id: i64,
-    /// The repo folder's name.
+    /// The repo folder's name, or the one it was added with. Projects of the
+    /// same folder have different names, and different [`slug`]s.
     pub name: String,
     /// The main checkout.
     pub root: PathBuf,
@@ -179,8 +181,14 @@ impl Projects {
     }
 
     /// Registers the repo containing `path`. Returns the project and whether
-    /// it is new. Adding a repo again refreshes its base branch.
-    pub async fn add(&self, path: &Path) -> Result<(Project, bool), ProjectError> {
+    /// it is new. A repo can be several projects, each with its own `name`;
+    /// without one, a repo that is already a project isn't added again.
+    /// Adding a repo again refreshes its base branch.
+    pub async fn add(&self, path: &Path, name: Option<&str>) -> Result<(Project, bool), ProjectError> {
+        let given = name.map(str::trim).filter(|name| !name.is_empty());
+        if let Some(name) = given {
+            check_project_name(name)?;
+        }
         if !path.is_absolute() {
             return Err(ProjectError::Invalid(format!(
                 "{} is not an absolute path",
@@ -194,12 +202,24 @@ impl Projects {
             )));
         }
         let root = git::main_checkout(path).await?;
-        let name = root
+        let folder_name = root
             .file_name()
             .map_or_else(|| "repo".to_owned(), |name| name.to_string_lossy().into_owned());
+        let name = given.unwrap_or(&folder_name);
         let base_branch = git::base_branch(&root).await;
 
-        let (id, created) = self.store.upsert_project(&root, &name, &base_branch)?;
+        if given.is_some() && !self.store.project_exists_at(&root, name)? {
+            let prefix = slug(name);
+            if git::branch_exists(&root, &prefix).await {
+                return Err(ProjectError::Conflict(format!(
+                    "{} has a branch named {prefix}, so cos can't make branches under {prefix}/; choose another name",
+                    root.display()
+                )));
+            }
+        }
+        let (id, created) = self
+            .store
+            .upsert_project(&root, name, given.is_some(), &base_branch)?;
         if created {
             self.log.append(
                 kind::PROJECT_ADDED,
@@ -596,6 +616,23 @@ pub fn slug(name: &str) -> String {
     }
 }
 
+/// Whether a name you chose can be a project's: it is part of a folder's
+/// name, and the CLI takes a project's id wherever it takes its name.
+fn check_project_name(name: &str) -> Result<(), ProjectError> {
+    let problem = if name.chars().count() > MAX_PROJECT_NAME_CHARS {
+        format!("is longer than {MAX_PROJECT_NAME_CHARS} characters")
+    } else if name.contains(['/', '\\']) || name.chars().any(char::is_control) {
+        "has a slash or a control character".to_owned()
+    } else if name.chars().all(|c| c.is_ascii_digit()) {
+        "is only digits, which would look like a project's id".to_owned()
+    } else {
+        return Ok(());
+    };
+    Err(ProjectError::Invalid(format!(
+        "the project name {problem}; choose another name"
+    )))
+}
+
 /// The prefix of the project's workspace branches. Git can't hold a branch
 /// `x` and branches under `x/` at once, so a branch named like the slug is
 /// refused with a message rather than a git error.
@@ -639,21 +676,47 @@ const WORKSPACE_COLUMNS: &str =
     "id, project_id, name, title, branch, path, base, base_ref, base_commit, created_ms, kind";
 
 impl Store {
-    /// Returns the project id and whether the row is new.
-    fn upsert_project(&self, root: &Path, name: &str, base_branch: &str) -> Result<(i64, bool), StoreError> {
+    fn project_exists_at(&self, root: &Path, name: &str) -> Result<bool, StoreError> {
+        Ok(self.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM projects WHERE root = ?1 AND name = ?2)",
+            params![root.to_string_lossy(), name],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Returns the project id and whether the row is new. With `named`, only
+    /// a project of that name counts as already there; without, any project
+    /// of the folder does: the one with that name, else the oldest.
+    fn upsert_project(
+        &self,
+        root: &Path,
+        name: &str,
+        named: bool,
+        base_branch: &str,
+    ) -> Result<(i64, bool), ProjectError> {
         let conn = self.lock();
         let root = root.to_string_lossy();
-        let existing: Option<i64> = conn
-            .query_row("SELECT id FROM projects WHERE root = ?1", [&root], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if let Some(id) = existing {
-            conn.execute(
-                "UPDATE projects SET base_branch = ?2 WHERE id = ?1",
-                params![id, base_branch],
-            )?;
-            return Ok((id, false));
+        let there: Vec<(i64, String)> = conn
+            .prepare_cached("SELECT id, name FROM projects WHERE root = ?1 ORDER BY id")?
+            .query_map([&root], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        conn.execute(
+            "UPDATE projects SET base_branch = ?2 WHERE root = ?1",
+            params![root, base_branch],
+        )?;
+        let existing = there
+            .iter()
+            .find(|(_, other)| other == name)
+            .or_else(|| there.first().filter(|_| !named));
+        if let Some((id, _)) = existing {
+            return Ok((*id, false));
+        }
+        // Both would want the branch `<slug>/chief`.
+        if let Some((_, other)) = there.iter().find(|(_, other)| slug(other) == slug(name)) {
+            return Err(ProjectError::Conflict(format!(
+                "{name} is too close to {other}, another project of this folder: both would make branches under {}/; choose another name",
+                slug(name)
+            )));
         }
         conn.execute(
             "INSERT INTO projects (root, name, base_branch, created_ms) VALUES (?1, ?2, ?3, ?4)",

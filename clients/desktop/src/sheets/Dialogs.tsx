@@ -117,11 +117,18 @@ function AddProject() {
   const { cos, ui } = useApp();
   const { busy, error, run, close } = useAction();
   const [path, setPath] = useState("");
+  const [name, setName] = useState("");
   const trimmed = path.trim();
   const submit = () => {
     if (!trimmed) return;
     run(async () => {
-      const project = await cos.addProject(trimmed);
+      const before = cos.get().projects;
+      const project = await cos.addProject(trimmed, name.trim());
+      if (before.some((p) => p.id === project.id)) {
+        throw new Error(
+          `This folder is already the project ${project.name}. To add it again, with its own Chief of Staff, give it another name.`,
+        );
+      }
       // A new project opens on its Chief of Staff, ready for a first message.
       ui.navigate({ kind: "chief", id: project.id });
     });
@@ -148,6 +155,23 @@ function AddProject() {
           autoCapitalize="off"
           autoCorrect="off"
           onChange={(event) => setPath(event.target.value)}
+        />
+      </Field>
+      <Field
+        label="Name (optional)"
+        htmlFor="project-name"
+        hint="The folder's name if left empty. Add a folder again under another name to give it another Chief of Staff."
+      >
+        <input
+          id="project-name"
+          className={inputClass}
+          placeholder={trimmed.split("/").filter(Boolean).pop() ?? "my-repo"}
+          value={name}
+          maxLength={60}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(event) => setName(event.target.value)}
         />
       </Field>
       <ErrorText>{error}</ErrorText>

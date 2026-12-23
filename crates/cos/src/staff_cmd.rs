@@ -12,7 +12,7 @@ use cos_core::{AgentState, Project};
 
 use crate::client::{Client, Folder};
 use crate::home::CosHome;
-use crate::projects_cmd::find_project;
+use crate::projects_cmd::{find_project, names, projects_at};
 
 #[derive(clap::Args)]
 #[command(args_conflicts_with_subcommands = true)]
@@ -229,19 +229,16 @@ async fn project(client: &Client, key: Option<&str>) -> anyhow::Result<Project> 
         return Ok(find_project(&projects, key)?.clone());
     }
     let here = std::env::current_dir().ok();
-    let inside = projects.iter().find(|project| {
-        here.as_ref().is_some_and(|here| {
-            here.starts_with(&project.root)
-                || project
-                    .workspaces
-                    .iter()
-                    .any(|workspace| here.starts_with(&workspace.path))
-        })
-    });
-    match (inside, projects.as_slice()) {
-        (Some(project), _) | (None, [project]) => Ok(project.clone()),
-        (None, []) => bail!("no projects yet; add one with `cos project add <path>`"),
-        (None, _) => bail!("which project? Name one: `cos staff <project>` (see `cos project list`)"),
+    let inside = here.map_or_else(Vec::new, |here| projects_at(&projects, &here));
+    match (inside.as_slice(), projects.as_slice()) {
+        ([project], _) => Ok((*project).clone()),
+        ([_, _, ..], _) => bail!(
+            "this folder is more than one project: {}. Name one: `cos staff <project>`",
+            names(&inside)
+        ),
+        ([], [project]) => Ok(project.clone()),
+        ([], []) => bail!("no projects yet; add one with `cos project add <path>`"),
+        ([], _) => bail!("which project? Name one: `cos staff <project>` (see `cos project list`)"),
     }
 }
 

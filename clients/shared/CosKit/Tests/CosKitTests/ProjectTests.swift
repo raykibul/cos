@@ -121,6 +121,7 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         _ = try await client.createWorkspace(projectId: 1, title: "")
         #expect(try await client.renameWorkspace(id: 3, title: "Fix the login flow").title == "Fix the login flow")
         try await client.removeWorkspace(id: 4)
+        _ = try await client.addProject(path: "/Users/me/scratch", name: "docs")
 
         let requests = server.requests
         #expect(requests.map { "\($0.method) \($0.path)" } == [
@@ -132,7 +133,9 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
             "POST /v1/projects/1/workspaces",
             "PATCH /v1/workspaces/3",
             "DELETE /v1/workspaces/4",
+            "POST /v1/projects",
         ])
+        #expect(requests[8].json == ["path": "/Users/me/scratch", "name": "docs"])
         #expect(requests[1].json == ["path": "/Users/me/scratch"])
         #expect(requests[1].headers["content-type"] == "application/json")
         #expect(requests[3].json == ["base": "head", "title": "Try the new parser"])

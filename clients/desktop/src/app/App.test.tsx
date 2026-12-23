@@ -356,17 +356,38 @@ describe("sheets", () => {
     const { user, ui } = await renderApp();
     await user.click(screen.getAllByRole("button", { name: /Add project/ })[0]!);
     const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox"), "relative/path");
+    await user.type(within(dialog).getByLabelText("Folder"), "relative/path");
     await user.click(within(dialog).getByRole("button", { name: "Add project" }));
     await act(() => settle());
     expect(within(dialog).getByRole("alert")).toBeInTheDocument();
 
-    const input = within(dialog).getByRole("textbox");
+    const input = within(dialog).getByLabelText("Folder");
     await user.clear(input);
     await user.type(input, "/Users/me/code/new-repo");
     await user.click(within(dialog).getByRole("button", { name: "Add project" }));
     await act(() => settle());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(ui.store.getState().page.kind).toBe("chief");
+  });
+
+  it("adds a folder again only under another name", async () => {
+    const { user, ui, cos } = await renderApp();
+    const first = cos.get().projects[0]!;
+    await user.click(screen.getAllByRole("button", { name: /Add project/ })[0]!);
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Folder"), first.root);
+    await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+    await act(() => settle());
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      `already the project ${first.name}`,
+    );
+
+    await user.type(within(dialog).getByLabelText(/^Name/), "docs");
+    await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+    await act(() => settle());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const added = cos.get().projects.find((p) => p.name === "docs")!;
+    expect(added.root).toBe(first.root);
+    expect(ui.store.getState().page).toMatchObject({ kind: "chief", id: added.id });
   });
 });

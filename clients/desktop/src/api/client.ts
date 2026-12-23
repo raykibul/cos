@@ -168,9 +168,12 @@ export class DaemonClient {
     return this.get("/v1/projects", (b) => page(b, "projects", decodeProject));
   }
 
-  /** Registers the repo at `path`; any folder inside it works. */
-  addProject(path: string): Promise<Project> {
-    return this.send("POST", "/v1/projects", { path }, decodeProject);
+  /**
+   * Registers the repo at `path`; any folder inside it works. A repo that is
+   * already a project comes back as it is, unless `name` is a new one.
+   */
+  addProject(path: string, name?: string): Promise<Project> {
+    return this.send("POST", "/v1/projects", name ? { path, name } : { path }, decodeProject);
   }
 
   async removeProject(id: number): Promise<void> {

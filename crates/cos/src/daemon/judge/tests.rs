@@ -85,7 +85,7 @@ impl Fixture {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let log = EventLog::new(store.clone());
         let projects = Arc::new(Projects::new(store.clone(), log.clone(), dir.path().join("w")));
-        let (project, _) = projects.add(&git_repo(dir.path())).await.unwrap();
+        let (project, _) = projects.add(&git_repo(dir.path()), None).await.unwrap();
         let workspace = projects
             .create_workspace(project.id, Base::Head, None)
             .await

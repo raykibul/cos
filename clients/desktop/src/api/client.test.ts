@@ -49,6 +49,14 @@ describe("DaemonClient routes", () => {
       "/v1/projects",
       { path: "/repo" },
     ],
+    [
+      "addProject (named)",
+      (c) => c.addProject("/repo", "docs"),
+      { id: 2, name: "docs", root: "/repo" },
+      "POST",
+      "/v1/projects",
+      { path: "/repo", name: "docs" },
+    ],
     ["removeProject", (c) => c.removeProject(2), null, "DELETE", "/v1/projects/2", undefined],
     ["env", (c) => c.env(), { variables: {} }, "GET", "/v1/env", undefined],
     [

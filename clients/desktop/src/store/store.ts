@@ -1236,8 +1236,8 @@ export class CosStore {
 
   // MARK: Project and workspace actions
 
-  async addProject(path: string): Promise<Project> {
-    const project = await this.client.addProject(path);
+  async addProject(path: string, name?: string): Promise<Project> {
+    const project = await this.client.addProject(path, name);
     this.set((s) => {
       const index = s.projects.findIndex((p) => p.id === project.id);
       return {

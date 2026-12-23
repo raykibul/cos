@@ -320,8 +320,8 @@ async fn projects_and_workspaces_over_the_socket() {
     let repos = tempfile::tempdir().unwrap();
     let repo = git_repo(repos.path());
 
-    let (project, created) = client.add_project(repo.clone()).await.unwrap();
-    let (_, created_again) = client.add_project(repo.join(".")).await.unwrap();
+    let (project, created) = client.add_project(repo.clone(), None).await.unwrap();
+    let (_, created_again) = client.add_project(repo.join("."), None).await.unwrap();
     assert!(created && !created_again);
     assert_eq!(
         (project.root.as_path(), project.base_branch.as_str()),
@@ -377,6 +377,26 @@ async fn projects_and_workspaces_over_the_socket() {
             kind::PROJECT_REMOVED,
         ]
     );
+}
+
+#[tokio::test]
+async fn a_folder_is_added_again_under_another_name() {
+    let server = TestServer::start();
+    let client = server.client();
+    let repos = tempfile::tempdir().unwrap();
+    let repo = git_repo(repos.path());
+    let (project, _) = client.add_project(repo.clone(), None).await.unwrap();
+
+    let (docs, created) = client
+        .add_project(repo.clone(), Some("docs".into()))
+        .await
+        .unwrap();
+    let clash = client.add_project(repo.clone(), Some("Docs".into())).await;
+
+    assert!(created && docs.id != project.id);
+    assert_eq!((docs.name.as_str(), &docs.root), ("docs", &project.root));
+    assert_eq!(daemon_error(clash.unwrap_err()).0, 409);
+    assert_eq!(client.projects().await.unwrap().len(), 2);
 }
 
 /// Sends a raw HTTP request and returns the whole response.
@@ -1171,7 +1191,7 @@ async fn env_routes_over_the_socket() {
     let server = TestServer::start();
     let client = server.client();
     let repos = tempfile::tempdir().unwrap();
-    let (project, _) = client.add_project(git_repo(repos.path())).await.unwrap();
+    let (project, _) = client.add_project(git_repo(repos.path()), None).await.unwrap();
     let id = project.id;
 
     assert!(client.global_env().await.unwrap().variables.is_empty());
@@ -1303,7 +1323,7 @@ async fn env_routes_over_the_socket() {
     client.remove_project(id).await.unwrap();
     let (status, _) = daemon_error(client.project_env(id).await.unwrap_err());
     assert_eq!(status, 404);
-    let (again, _) = client.add_project(repos.path().join("repo")).await.unwrap();
+    let (again, _) = client.add_project(repos.path().join("repo"), None).await.unwrap();
     assert_ne!(again.id, id);
     let env = client.project_env(again.id).await.unwrap();
     assert!(env.variables.is_empty(), "{env:?}");
@@ -1317,7 +1337,7 @@ async fn env_routes_work_over_the_tailnet() {
     tcp_request(addr, "GET", "/v1/status").await;
     daemon.local().approve_device(1).await.unwrap();
     let repo = git_repo(daemon.dir.path());
-    let (project, _) = daemon.local().add_project(repo).await.unwrap();
+    let (project, _) = daemon.local().add_project(repo, None).await.unwrap();
 
     // An approved device is you, so it may see and change the values.
     let remote = Client::tcp(addr.to_string());

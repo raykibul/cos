@@ -48,7 +48,7 @@ impl Fixture {
         let log = EventLog::new(store.clone());
         let projects = Arc::new(Projects::new(store.clone(), log.clone(), dir.path().join("w")));
         let repo = git_repo(dir.path());
-        let (project, _) = projects.add(&repo).await.unwrap();
+        let (project, _) = projects.add(&repo, None).await.unwrap();
         let workspace = projects
             .create_workspace(project.id, Base::Head, None)
             .await
@@ -161,7 +161,7 @@ impl Fixture {
     /// Another project with a workspace and an agent record in it.
     async fn other_project(&self) -> (i64, i64, i64) {
         let repo = git_repo(&self.dir.path().join("other"));
-        let (project, _) = self.projects.add(&repo).await.unwrap();
+        let (project, _) = self.projects.add(&repo, None).await.unwrap();
         let workspace = self
             .projects
             .create_workspace(project.id, Base::Head, Some("Elsewhere"))
@@ -1283,6 +1283,30 @@ async fn your_messages_go_in_alone_and_before_news() {
         404
     );
     assert_eq!(status(fixture.client.staff(99).await.unwrap_err()), 404);
+}
+
+#[tokio::test]
+async fn two_projects_of_one_folder_have_their_own_chiefs() {
+    let fixture = Fixture::start().await;
+    let first = fixture.idle_staff().await;
+    let root = fixture.projects.get(fixture.project_id).await.unwrap().root;
+    let (docs, _) = fixture.projects.add(&root, Some("docs")).await.unwrap();
+
+    let second = fixture.client.start_staff(docs.id).await.unwrap();
+    let second_id = second.agent_id.unwrap();
+    fixture.until_state(second_id, AgentState::Idle).await;
+    fixture
+        .client
+        .set_staff_brief(docs.id, "Write the docs")
+        .await
+        .unwrap();
+
+    let view = fixture.client.staff(fixture.project_id).await.unwrap();
+    assert_ne!(second_id, first.id);
+    assert_eq!(view.agent_id, Some(first.id));
+    assert_ne!(view.worktree, second.worktree);
+    assert_eq!(second.branch, "docs/chief");
+    assert_ne!(view.brief, "Write the docs");
 }
 
 #[tokio::test]
