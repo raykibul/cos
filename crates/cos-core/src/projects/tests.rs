@@ -73,7 +73,7 @@ impl Fixture {
     }
 
     async fn add_repo(&self) -> Project {
-        self.projects.add(&self.repo()).await.unwrap().0
+        self.projects.add(&self.repo(), None).await.unwrap().0
     }
 
     fn event_kinds(&self) -> Vec<String> {
@@ -93,9 +93,9 @@ async fn a_repo_registers_once_whatever_path_points_into_it() {
     std::fs::create_dir(repo.join("sub")).unwrap();
     git(&repo, &["worktree", "add", "-q", "../linked"]);
 
-    let (from_sub, created) = fixture.projects.add(&repo.join("sub")).await.unwrap();
-    let (again, created_again) = fixture.projects.add(&repo).await.unwrap();
-    let (from_linked, _) = fixture.projects.add(&fixture.path("linked")).await.unwrap();
+    let (from_sub, created) = fixture.projects.add(&repo.join("sub"), None).await.unwrap();
+    let (again, created_again) = fixture.projects.add(&repo, None).await.unwrap();
+    let (from_linked, _) = fixture.projects.add(&fixture.path("linked"), None).await.unwrap();
 
     assert!(created && !created_again);
     assert_eq!(from_sub.root, repo);
@@ -106,13 +106,80 @@ async fn a_repo_registers_once_whatever_path_points_into_it() {
 }
 
 #[tokio::test]
+async fn a_folder_can_be_several_projects_with_their_own_names() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let first = fixture.add_repo().await;
+
+    let (docs, created) = fixture.projects.add(&repo, Some(" My Docs ")).await.unwrap();
+    let (again, created_again) = fixture.projects.add(&repo, Some("My Docs")).await.unwrap();
+    let (unnamed, _) = fixture.projects.add(&repo, None).await.unwrap();
+
+    assert!(created && !created_again);
+    assert_eq!((docs.name.as_str(), &docs.root), ("My Docs", &first.root));
+    assert_ne!(docs.id, first.id);
+    assert_eq!((again.id, unnamed.id), (docs.id, first.id));
+
+    // Each has its own Chief of Staff's worktree and branches.
+    let chief = fixture.projects.staff_workspace(first.id).await.unwrap();
+    let docs_chief = fixture.projects.staff_workspace(docs.id).await.unwrap();
+    assert_eq!(
+        (chief.branch.as_str(), docs_chief.branch.as_str()),
+        ("repo/chief", "my-docs/chief")
+    );
+    assert_ne!(chief.path, docs_chief.path);
+    let mut branches = Vec::new();
+    for id in [first.id, docs.id] {
+        let workspace = fixture
+            .projects
+            .create_workspace_from(id, Base::Head, None, "oslo")
+            .await
+            .unwrap();
+        branches.push(workspace.branch);
+    }
+    assert_eq!(branches, ["repo/oslo", "my-docs/oslo"]);
+
+    // Removing one leaves the other alone.
+    for workspace in fixture.projects.get(first.id).await.unwrap().workspaces {
+        fixture.projects.remove_workspace(workspace.id).await.unwrap();
+    }
+    fixture.projects.remove_workspace(chief.id).await.unwrap();
+    fixture.projects.remove(first.id).await.unwrap();
+    assert!(docs_chief.path.is_dir());
+    let left = fixture.projects.list().await.unwrap();
+    assert_eq!((left.len(), left[0].workspaces.len()), (1, 1));
+
+    // Without a name, a folder that is a project isn't added again.
+    let (unnamed, created) = fixture.projects.add(&repo, None).await.unwrap();
+    assert_eq!((unnamed.id, created), (docs.id, false));
+}
+
+#[tokio::test]
+async fn a_project_name_that_would_clash_is_refused() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    fixture.add_repo().await;
+    git(&repo, &["branch", "taken"]);
+
+    for name in ["Repo", "repo!", "taken"] {
+        let error = fixture.projects.add(&repo, Some(name)).await.unwrap_err();
+        assert!(matches!(error, ProjectError::Conflict(_)), "{name}: {error}");
+    }
+    for name in ["../up", "a\\b", "a\nb", "42", &"x".repeat(61)] {
+        let error = fixture.projects.add(&repo, Some(name)).await.unwrap_err();
+        assert!(matches!(error, ProjectError::Invalid(_)), "{name}: {error}");
+    }
+    assert_eq!(fixture.projects.list().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn adding_something_that_is_not_a_repo_is_refused() {
     let fixture = Fixture::new();
     let plain = fixture.dir.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
 
-    let not_repo = fixture.projects.add(&plain).await.unwrap_err();
-    let relative = fixture.projects.add(Path::new("repo")).await.unwrap_err();
+    let not_repo = fixture.projects.add(&plain, None).await.unwrap_err();
+    let relative = fixture.projects.add(Path::new("repo"), None).await.unwrap_err();
 
     assert!(
         not_repo.to_string().contains("not inside a git repository"),
@@ -201,7 +268,7 @@ async fn origin_base_needs_a_remote() {
     let lonely = fixture.dir.path().join("lonely");
     git(fixture.dir.path(), &["init", "-q", "-b", "main", "lonely"]);
     commit_file(&lonely, "a.txt");
-    let (project, _) = fixture.projects.add(&lonely).await.unwrap();
+    let (project, _) = fixture.projects.add(&lonely, None).await.unwrap();
 
     let error = fixture
         .projects
@@ -452,7 +519,7 @@ async fn branches_start_with_the_project_slug() {
     git(root, &["init", "-q", "-b", "main", "My App_2"]);
     let repo = root.join("My App_2");
     commit_file(&repo, "a.txt");
-    let (project, _) = fixture.projects.add(&repo).await.unwrap();
+    let (project, _) = fixture.projects.add(&repo, None).await.unwrap();
 
     let workspace = fixture
         .projects

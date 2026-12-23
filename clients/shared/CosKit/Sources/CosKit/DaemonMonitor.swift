@@ -155,8 +155,8 @@ public final class DaemonMonitor {
     // `CosError`s whose descriptions can be shown as-is.
 
     @discardableResult
-    public func addProject(path: String) async throws -> Project {
-        let project = try await client.addProject(path: path)
+    public func addProject(path: String, name: String? = nil) async throws -> Project {
+        let project = try await client.addProject(path: path, name: name)
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {

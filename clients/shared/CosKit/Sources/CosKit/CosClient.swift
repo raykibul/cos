@@ -89,9 +89,12 @@ public struct CosClient: Sendable {
     }
 
     /// Registers the repo at `path` (any folder inside it works). Returns the
-    /// existing project if the repo is already registered.
-    public func addProject(path: String) async throws -> Project {
-        try await sendJSON("POST", "/v1/projects", body: ["path": path])
+    /// existing project if the repo is already registered, unless `name` is
+    /// a new one: a repo can be several projects with their own names.
+    public func addProject(path: String, name: String? = nil) async throws -> Project {
+        var body = ["path": path]
+        if let name, !name.isEmpty { body["name"] = name }
+        return try await sendJSON("POST", "/v1/projects", body: body)
     }
 
     /// Unregisters a project; the repo itself is never touched. Throws

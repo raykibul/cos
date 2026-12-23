@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::client::Client;
 use crate::commands::human_duration;
 use crate::home::CosHome;
+use crate::projects_cmd::{names, projects_at};
 
 #[derive(clap::Args)]
 pub(crate) struct SessionsArgs {
@@ -57,7 +58,7 @@ pub(crate) async fn run(home: &CosHome, args: SessionsArgs) -> anyhow::Result<Ex
                     "updated_at_ms": session.status_updated_at.or(session.updated_at),
                     "config_dir": session.config_dir,
                     "transcript": session.transcript(),
-                    "project_id": place.as_ref().map(|place| place.project_id),
+                    "project_id": place.as_ref().and_then(|place| place.project_id),
                     "workspace_id": place.as_ref().and_then(|place| place.workspace_id),
                 })
             );
@@ -158,7 +159,8 @@ fn list(dirs: &[PathBuf]) -> String {
 
 /// The cos workspace or project a folder belongs to.
 struct Place {
-    project_id: i64,
+    /// `None` when the folder is several projects.
+    project_id: Option<i64>,
     workspace_id: Option<i64>,
     /// Such as "workspace lisbon of project cos".
     label: String,
@@ -173,20 +175,25 @@ fn place(projects: &[Project], cwd: &Path) -> Option<Place> {
             .find(|workspace| cwd.starts_with(&workspace.path))
         {
             return Some(Place {
-                project_id: project.id,
+                project_id: Some(project.id),
                 workspace_id: Some(workspace.id),
                 label: format!("workspace {} of project {}", workspace.label(), project.name),
             });
         }
     }
-    projects
-        .iter()
-        .find(|project| cwd.starts_with(&project.root))
-        .map(|project| Place {
-            project_id: project.id,
+    match projects_at(projects, cwd).as_slice() {
+        [] => None,
+        [project] => Some(Place {
+            project_id: Some(project.id),
             workspace_id: None,
             label: format!("project {}", project.name),
-        })
+        }),
+        several => Some(Place {
+            project_id: None,
+            workspace_id: None,
+            label: format!("projects {}", names(several)),
+        }),
+    }
 }
 
 #[cfg(test)]

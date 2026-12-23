@@ -5,6 +5,7 @@
 // Code screen.
 
 import { toBase64 } from "../api/client";
+import { projectSlug } from "../api/models";
 import { makeFixtures, type FakeAgent, type Fixtures, type Raw } from "./fake/fixtures";
 import {
   type FakeHost,
@@ -571,16 +572,26 @@ export class FakeDaemon {
       .trim()
       .replace(/\/+$/, "");
     if (!path.startsWith("/")) throw new HttpError(400, "the path must be absolute");
-    const existing = this.projects.find(
+    const given = String(b.name ?? "").trim();
+    const there = this.projects.filter(
       (p) => path === p.root || path.startsWith(`${p.root as string}/`),
     );
+    const existing = given ? there.find((p) => p.name === given) : there[0];
     if (existing) return { status: 200, body: copy(this.projectJson(existing)) };
     if (/not-a-repo|tmp$/.test(path))
       throw new HttpError(400, `${path} is not inside a git repository`);
+    const name = given || path.split("/").pop() || "repo";
+    const close = there.find((p) => projectSlug(p.name as string) === projectSlug(name));
+    if (close) {
+      throw new HttpError(
+        409,
+        `${name} is too close to ${close.name as string}, another project of this folder; choose another name`,
+      );
+    }
     const project = {
       id: this.id(),
-      name: path.split("/").pop() || "repo",
-      root: path,
+      name,
+      root: there[0]?.root ?? path,
       base_branch: "main",
       has_origin: !path.includes("local"),
       created_at: new Date().toISOString(),

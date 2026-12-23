@@ -71,6 +71,9 @@ pub(crate) struct ProjectsPage {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct AddProject {
     pub path: PathBuf,
+    /// Adds the folder as a project of this name, even if it is one already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -218,7 +221,7 @@ async fn add_project(
     body: Result<Json<AddProject>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
     let Json(body) = body?;
-    let (project, created) = state.projects.add(&body.path).await?;
+    let (project, created) = state.projects.add(&body.path, body.name.as_deref()).await?;
     let status = if created {
         StatusCode::CREATED
     } else {

@@ -71,7 +71,7 @@ impl Fixture {
         let log = EventLog::new(store.clone());
         let projects = Arc::new(Projects::new(store.clone(), log.clone(), dir.path().join("w")));
         let repo = git_repo(dir.path());
-        let (project, _) = projects.add(&repo).await.unwrap();
+        let (project, _) = projects.add(&repo, None).await.unwrap();
         let workspace = projects
             .create_workspace(project.id, Base::Head, None)
             .await
@@ -744,7 +744,7 @@ async fn agents_left_running_by_a_crash_come_back_interrupted() {
     let log = EventLog::new(store.clone());
     let dir = tempfile::tempdir().unwrap();
     let projects = Arc::new(Projects::new(store.clone(), log.clone(), dir.path().join("w")));
-    let (project, _) = projects.add(&git_repo(dir.path())).await.unwrap();
+    let (project, _) = projects.add(&git_repo(dir.path()), None).await.unwrap();
     let workspace = projects
         .create_workspace(project.id, Base::Head, None)
         .await

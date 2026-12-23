@@ -424,6 +424,26 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- reporting.
     ALTER TABLE agents ADD COLUMN report INTEGER NOT NULL DEFAULT 1;
 ",
+    "
+    -- A folder can be several projects, told apart by name. SQLite can't
+    -- drop UNIQUE, so the table is rebuilt; its id counter comes along, so
+    -- a removed project's id is still never reused.
+    CREATE TABLE projects_new (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        root        TEXT    NOT NULL,
+        name        TEXT    NOT NULL,
+        base_branch TEXT    NOT NULL,
+        created_ms  INTEGER NOT NULL,
+        UNIQUE (root, name)
+    );
+    INSERT INTO projects_new (id, root, name, base_branch, created_ms)
+        SELECT id, root, name, base_branch, created_ms FROM projects;
+    DELETE FROM sqlite_sequence WHERE name = 'projects_new';
+    INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'projects_new', seq FROM sqlite_sequence WHERE name = 'projects';
+    DROP TABLE projects;
+    ALTER TABLE projects_new RENAME TO projects;
+",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -734,6 +754,55 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(tables, ["devices", "settings"]);
+    }
+
+    #[test]
+    fn rebuilding_projects_keeps_what_refers_to_them_and_frees_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cos.db");
+        let before = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("projects_new"))
+            .unwrap();
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            for migration in &MIGRATIONS[..before] {
+                tx.execute_batch(migration).unwrap();
+            }
+            tx.pragma_update(None, "user_version", before as i64).unwrap();
+            tx.execute_batch(
+                "INSERT INTO projects (id, root, name, base_branch, created_ms)
+                     VALUES (3, '/repo', 'repo', 'main', 0), (7, '/gone', 'gone', 'main', 0);
+                 DELETE FROM projects WHERE id = 7;
+                 INSERT INTO env (project_id, name, value, updated_ms) VALUES (3, 'A', '1', 0);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+        let conn = store.lock();
+        let add =
+            "INSERT INTO projects (root, name, base_branch, created_ms) VALUES ('/repo', ?1, 'main', 0)";
+        conn.execute(add, ["docs"]).unwrap();
+
+        // Not 4 or 7: ids of removed projects aren't reused.
+        assert_eq!(conn.last_insert_rowid(), 8);
+        assert!(conn.execute(add, ["repo"]).is_err(), "same folder and name");
+        let owner: String = conn
+            .query_row(
+                "SELECT projects.name FROM env JOIN projects ON projects.id = env.project_id",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner, "repo");
+        // The other tables still point at `projects`.
+        assert!(
+            conn.execute("INSERT INTO env VALUES (99, 'A', '1', 0)", [])
+                .is_err()
+        );
     }
 
     #[test]
